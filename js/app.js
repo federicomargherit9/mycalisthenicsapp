@@ -213,36 +213,56 @@ function notifyRestFinished() {
 }
 
 /* Undo/redo for accidental double-taps on the exercise check button.
-   Tracks only set-completion toggles for the plan currently open. */
+   Tracks set-completion toggles (plain exercises and circuits) for the plan
+   currently open. Persisted to localStorage because Android can reload the
+   app while it sits in the background — losing the history exactly when you
+   come back from the camera/gallery wanting to fix a stray tap. */
+const K_UNDO_PREFIX = "mca_undo_";
 let undoStack = [];
 let redoStack = [];
-function clearUndoStacks() { undoStack = []; redoStack = []; }
+function clearUndoStacks() {
+  undoStack = []; redoStack = [];
+  if (state.currentPlanId) localStorage.removeItem(K_UNDO_PREFIX + state.currentPlanId);
+}
+function saveUndoStacks() {
+  if (!state.currentPlanId) return;
+  localStorage.setItem(K_UNDO_PREFIX + state.currentPlanId, JSON.stringify({ undo: undoStack, redo: redoStack }));
+}
+function loadUndoStacks() {
+  undoStack = []; redoStack = [];
+  if (!state.currentPlanId) return;
+  const saved = JSON.parse(localStorage.getItem(K_UNDO_PREFIX + state.currentPlanId) || "null");
+  if (saved) { undoStack = saved.undo || []; redoStack = saved.redo || []; }
+}
 function pushUndoAction(exerciseId, previousValue) {
   undoStack.push({ exerciseId, previousValue });
   if (undoStack.length > 30) undoStack.shift();
   redoStack = [];
+  saveUndoStacks();
+}
+function applyProgressValue(exerciseId, value) {
+  if (value === undefined || value === null || value === 0) delete state.progress[exerciseId];
+  else state.progress[exerciseId] = value;
 }
 function undoLastAction() {
   const entry = undoStack.pop();
   if (!entry) { toast("Niente da annullare."); return; }
-  const currentValue = state.progress[entry.exerciseId] || 0;
-  redoStack.push({ exerciseId: entry.exerciseId, previousValue: currentValue });
-  if (entry.previousValue) state.progress[entry.exerciseId] = entry.previousValue; else delete state.progress[entry.exerciseId];
-  saveProgress();
+  redoStack.push({ exerciseId: entry.exerciseId, previousValue: state.progress[entry.exerciseId] });
+  applyProgressValue(entry.exerciseId, entry.previousValue);
+  saveProgress(); saveUndoStacks();
 }
 function redoLastAction() {
   const entry = redoStack.pop();
   if (!entry) { toast("Niente da ripristinare."); return; }
-  const currentValue = state.progress[entry.exerciseId] || 0;
-  undoStack.push({ exerciseId: entry.exerciseId, previousValue: currentValue });
-  if (entry.previousValue) state.progress[entry.exerciseId] = entry.previousValue; else delete state.progress[entry.exerciseId];
-  saveProgress();
+  undoStack.push({ exerciseId: entry.exerciseId, previousValue: state.progress[entry.exerciseId] });
+  applyProgressValue(entry.exerciseId, entry.previousValue);
+  saveProgress(); saveUndoStacks();
 }
 
 function loadProgressForCurrentPlan() {
   state.celebratedSession = false;
-  clearUndoStacks();
-  if (!state.currentPlanId) { state.progress = {}; return; }
+  if (!state.currentPlanId) { state.progress = {}; undoStack = []; redoStack = []; return; }
+  loadUndoStacks();
   state.progress = JSON.parse(localStorage.getItem(K_PROGRESS_PREFIX + state.currentPlanId) || "{}");
 }
 function saveProgress() { if (state.currentPlanId) localStorage.setItem(K_PROGRESS_PREFIX + state.currentPlanId, JSON.stringify(state.progress)); }
@@ -314,7 +334,13 @@ function fmtDate(iso) {
   const d = new Date(iso + "T00:00:00");
   return d.toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" });
 }
-function todayIso() { return new Date().toISOString().slice(0, 10); }
+function todayIso() {
+  // Build the date from local parts, not toISOString(): that returns UTC,
+  // so in Italy (UTC+1/+2) anything saved between midnight and 1-2am would
+  // be filed under the previous day.
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 /* =========================================================
    VIEW SWITCHING
@@ -418,6 +444,7 @@ function buildCircuitCard(circuit, phase, exIdxInPhase, plan) {
   const head = el("div", "circuit-head");
   head.innerHTML = `<div class="circuit-title">${escapeHtml(circuit.name || "Circuito")}</div>`;
   const check = el("button", "exercise-check circuit-check", fullyDone ? "✓" : "");
+  check.setAttribute("aria-label", fullyDone ? `${circuit.name}: azzera il circuito` : `${circuit.name}: segna l'esercizio corrente come fatto`);
   check.addEventListener("click", () => {
     if (!steps.length) { toast("Aggiungi almeno un esercizio al circuito dalle impostazioni."); return; }
     const prevSnapshot = state.progress[circuit.id] ? JSON.parse(JSON.stringify(state.progress[circuit.id])) : undefined;
@@ -577,6 +604,7 @@ function renderWorkout() {
       row.appendChild(progressEl);
 
       const check = el("button", "exercise-check", isDone ? "✓" : "");
+      check.setAttribute("aria-label", isDone ? `${ex.name}: azzera le serie completate` : `${ex.name}: segna una serie come completata (${completed} di ${ex.sets})`);
       check.addEventListener("click", () => {
         const cur = state.progress[ex.id] || 0;
         const newVal = cur >= ex.sets ? 0 : cur + 1;

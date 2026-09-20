@@ -2,7 +2,7 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MyCalisthenicsApp</title>
 <meta name="theme-color" content="#14130f">
 <link rel="manifest" href="manifest.json">
@@ -87,7 +87,7 @@
 
     <main id="view-technotes" class="hidden">
       <div class="settings-header"><h1>Note tecniche</h1></div>
-      <input type="text" id="techNotesSearch" class="search-bar" placeholder="Cerca per titolo...">
+      <input type="text" id="techNotesSearch" class="search-bar" aria-label="Cerca una nota tecnica per titolo" placeholder="Cerca per titolo...">
       <button class="btn-add" id="btnAddTechNote" style="margin:12px 0 14px;">+ Nota tecnica</button>
       <div id="techNotesList"></div>
     </main>
@@ -112,7 +112,7 @@
             <button class="timer-reset-btn stopwatchResetBtnFull" id="stopwatchResetBtnFull">Reset</button>
           </div>
           <div class="field beep-interval-field">
-            <label>Avviso ogni tot secondi (0 = disattivato)</label>
+            <label for="stopwatchBeepInterval">Avviso ogni tot secondi (0 = disattivato)</label>
             <input type="number" id="stopwatchBeepInterval" min="0" placeholder="es. 60 per un circuito EMOM">
           </div>
         </div>
