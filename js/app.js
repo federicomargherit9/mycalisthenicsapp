@@ -22,6 +22,11 @@ const K_REST_SOUND = "mca_rest_sound";
 const K_REST_VIBRATION = "mca_rest_vibration";
 const K_PRESET_CONFIG = "mca_preset_config_v1";
 const K_PRESET_STATE = "mca_preset_state_v1";
+const K_THEME = "mca_theme";
+const K_AUTO_BACKUP_ENABLED = "mca_auto_backup_enabled";
+const K_AUTO_BACKUP_LAST = "mca_auto_backup_last";
+const K_AUTO_BACKUP_FOLDER = "mca_auto_backup_folder";
+const K_AUTO_BACKUP_SNOOZE = "mca_auto_backup_snooze";
 
 /* =========================================================
    MOTIVATIONAL QUOTES
@@ -307,8 +312,8 @@ function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp
 function toast(msg, durationMs) {
   let t = document.getElementById("mcaToast");
   if (!t) {
-    t = el("div", ""); t.id = "mcaToast";
-    t.style.cssText = "position:fixed;left:50%;bottom:150px;transform:translateX(-50%);background:#262319;border:1px solid #3a3527;color:#ede7da;padding:10px 16px;border-radius:20px;font-size:13px;z-index:99;opacity:0;transition:opacity .25s ease;max-width:80vw;text-align:center;";
+    t = el("div", "toast"); t.id = "mcaToast";
+    t.setAttribute("role", "status"); t.setAttribute("aria-live", "polite");
     document.body.appendChild(t);
   }
   t.textContent = msg; t.style.opacity = "1";
@@ -335,9 +340,47 @@ function todayIso() {
 }
 
 /* =========================================================
+   THEME — dark (default) and light
+   Colors live in CSS variables; charts read them at render time.
+   ========================================================= */
+function getTheme() { return localStorage.getItem(K_THEME) === "light" ? "light" : "dark"; }
+function applyTheme(theme) {
+  const t = theme === "light" ? "light" : "dark";
+  if (t === "light") document.documentElement.dataset.theme = "light";
+  else delete document.documentElement.dataset.theme;
+  const meta = $("#metaThemeColor") || document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", t === "light" ? "#EFF1F4" : "#080F1C");
+}
+function syncThemeUI() {
+  const t = getTheme();
+  document.querySelectorAll(".theme-option").forEach(btn => {
+    const on = btn.dataset.themeOption === t;
+    btn.classList.toggle("active", on);
+    btn.setAttribute("aria-checked", on ? "true" : "false");
+    btn.tabIndex = on ? 0 : -1;
+  });
+}
+function setTheme(theme) {
+  const t = theme === "light" ? "light" : "dark";
+  localStorage.setItem(K_THEME, t);
+  applyTheme(t);
+  syncThemeUI();
+  // Re-render the current view so charts and inline accents pick up the new colors.
+  if (state.currentView !== "settings") switchView(state.currentView, true);
+}
+function cssVar(name, fallback) {
+  try { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fallback || ""; }
+  catch (e) { return fallback || ""; }
+}
+function chartColor(i) {
+  const fallback = ["#5B93FF", "#FFD23F", "#9DB9FF", "#FF9E5E", "#3F7DFF", "#6FCF97", "#C39BFF", "#F07AA8"];
+  return cssVar("--chart-" + ((i % 8) + 1), fallback[i % 8]);
+}
+
+/* =========================================================
    VIEW SWITCHING
    ========================================================= */
-const VIEW_TITLES = { workout: "MyCalisthenicsApp", goals: "Obiettivi", calendar: "Calendario", history: "Storico", journal: "Diario", technotes: "Note tecniche", maxlifts: "Massimali", settings: "Impostazioni", timer: "Timer" };
+const VIEW_TITLES = { workout: "MyCalisthenicsApp", goals: "Obiettivi", calendar: "Calendario", history: "Storico", journal: "Diario e note", technotes: "Diario e note", maxlifts: "Massimali", settings: "Impostazioni", timer: "Timer" };
 const HASH_VIEWS = ["workout", "goals", "calendar", "history", "journal", "technotes", "maxlifts", "settings", "timer"];
 const K_LAST_VIEW_STATE = "mca_last_view_state_v1";
 const RESUME_MAX_AGE_MS = 4 * 60 * 60 * 1000; // only resume if the app was left less than 4h ago
@@ -346,8 +389,8 @@ function viewFromHash() {
   const raw = String(location.hash || "").replace(/^#\/?/, "").split(/[?&]/)[0].trim().toLowerCase();
   return HASH_VIEWS.includes(raw) ? raw : null;
 }
-function syncBottomNav(view) {
-  document.querySelectorAll(".bottom-nav-btn").forEach(b => {
+function syncNavState(view) {
+  document.querySelectorAll(".nav-tab").forEach(b => {
     const on = b.dataset.view === view || (b.dataset.view === "journal" && view === "technotes");
     b.classList.toggle("active", on);
     if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -365,7 +408,6 @@ function switchView(view, isRestoring) {
     $("#view-" + v).classList.toggle("hidden", v !== view);
   });
   $("#drawerAddPlanWrap").classList.toggle("hidden", view !== "workout");
-  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.view === view || (b.dataset.view === "journal" && view === "technotes")));
   if (view === "workout") { $("#topbarTitle").innerHTML = "MyCalisthenics<span>App</span>"; renderWorkout(); if (isRestoring) restoreWorkoutScroll(); }
   else { $("#topbarTitle").textContent = VIEW_TITLES[view]; }
   if (view === "goals") renderGoals();
@@ -375,9 +417,9 @@ function switchView(view, isRestoring) {
   if (view === "technotes") renderTechNotes();
   if (view === "maxlifts") renderMaxLifts();
   if (view === "timer") refreshPresetUI();
-  if (view === "settings") { renderSettingsPlans(); renderSettingsArchive(); syncAutoRestToggleUI(); syncNotifyToggleUI(); syncRestAlertTogglesUI(); renderBackupStatus(); }
+  if (view === "settings") { renderSettingsPlans(); renderSettingsArchive(); syncAutoRestToggleUI(); syncNotifyToggleUI(); syncRestAlertTogglesUI(); syncThemeUI(); renderBackupStatus(); renderAutoBackupUI(); }
   closeDrawer();
-  syncBottomNav(view);
+  syncNavState(view);
   if (!isRestoring) {
     const targetHash = "#/" + view;
     if (location.hash !== targetHash) {
@@ -799,15 +841,17 @@ function renderWorkout() {
   const plan = getCurrentPlan();
   if (!plan) {
     main.classList.remove("focus-mode");
-    main.appendChild(el("div", "empty-state", "<h3>Nessuna scheda selezionata</h3><p>Apri il menu ☰ per crearne una.</p>"));
+    main.appendChild(el("div", "empty-state", "<h3>Nessuna scheda selezionata</h3><p>Apri il menu per crearne una.</p>"));
     return;
   }
   main.classList.toggle("focus-mode", focusOn);
   const currentItem = findCurrentWorkoutItem(plan);
   if (focusOn) {
     const focusBar = el("div", "focus-bar");
-    focusBar.appendChild(el("span", "focus-bar-label", "🎯 Modalità focus"));
-    const exitBtn = el("button", "focus-exit-btn", "✕ Esci dal focus");
+    const focusLabel = el("span", "focus-bar-label");
+    focusLabel.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-target"></use></svg><span>Modalità focus</span>';
+    focusBar.appendChild(focusLabel);
+    const exitBtn = el("button", "focus-exit-btn", "Esci dal focus");
     exitBtn.type = "button";
     exitBtn.setAttribute("aria-label", "Esci dalla modalità focus");
     exitBtn.addEventListener("click", () => setFocusMode(false));
@@ -836,7 +880,8 @@ function renderWorkout() {
   redoBtn.addEventListener("click", () => { redoLastAction(); renderWorkout(); });
   toolbar.appendChild(undoBtn); toolbar.appendChild(redoBtn);
   if (!focusOn) {
-    const focusBtn = el("button", "focus-toggle-btn", "🎯 Focus allenamento");
+    const focusBtn = el("button", "focus-toggle-btn");
+    focusBtn.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-target"></use></svg><span>Focus allenamento</span>';
     focusBtn.type = "button";
     focusBtn.title = "Mostra solo l'esercizio corrente a schermo intero";
     focusBtn.setAttribute("aria-pressed", "false");
@@ -850,7 +895,7 @@ function renderWorkout() {
   plan.phases.forEach((phase, phIdx) => {
     const phaseHasCurrent = !focusOn || !!(currentItem && phase.exercises.some(e => e.id === currentItem.id));
     if (!phaseHasCurrent) {
-      phase.exercises.forEach(e => reducedItems.push(e));
+      phase.exercises.forEach(e => { if (!isItemDone(e)) reducedItems.push(e); });
       return;
     }
     const phaseEl = el("div", "phase");
@@ -860,7 +905,7 @@ function renderWorkout() {
 
     phase.exercises.forEach((ex, exIdxInPhase) => {
       if (ex.type === "circuit") {
-        if (focusOn && (!currentItem || currentItem.id !== ex.id)) { reducedItems.push(ex); return; }
+        if (focusOn && (!currentItem || currentItem.id !== ex.id)) { if (!isItemDone(ex)) reducedItems.push(ex); return; }
         const circuitCard = buildCircuitCard(ex, phase, exIdxInPhase, plan, !!currentItem && currentItem.id === ex.id);
         if (focusOn) circuitCard.classList.add("focus-current");
         phaseEl.appendChild(circuitCard);
@@ -876,7 +921,7 @@ function renderWorkout() {
         return;
       }
 
-      if (focusOn && (!currentItem || currentItem.id !== ex.id)) { reducedItems.push(ex); return; }
+      if (focusOn && (!currentItem || currentItem.id !== ex.id)) { if (!isItemDone(ex)) reducedItems.push(ex); return; }
       const completedRaw = Number(state.progress[ex.id]) || 0;
       const completed = Math.max(0, Math.min(ex.sets, completedRaw));
       const isDone = completedRaw >= ex.sets;
@@ -950,7 +995,7 @@ function renderWorkout() {
 
       const linkedNotes = getLinkedTechNotes(ex);
       if (linkedNotes.length) {
-        const notesBtn = el("button", "tech-note-btn", "📝 Note tecniche (" + linkedNotes.length + ")");
+        const notesBtn = el("button", "tech-note-btn", "Note tecniche (" + linkedNotes.length + ")");
         notesBtn.type = "button";
         notesBtn.setAttribute("aria-label", `Apri le note tecniche di ${ex.name}`);
         notesBtn.addEventListener("click", (e) => { e.stopPropagation(); openExerciseTechNotes(ex, linkedNotes); });
@@ -1027,13 +1072,20 @@ function renderWorkout() {
     }
   });
 
+  const finishBtn = el("button", "finish-btn");
+  finishBtn.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-flag"></use></svg><span>Termina allenamento</span>';
+  finishBtn.addEventListener("click", () => openFinishWorkout(plan));
+
   if (focusOn) {
-    if (!currentItem) main.appendChild(el("div", "focus-done", "Tutti gli esercizi completati. Premi 🏁 Termina allenamento per il riepilogo."));
+    if (!currentItem) {
+      // All exercises done: green box, then the finish button, then (if any) the rest list.
+      main.appendChild(el("div", "focus-done", "Tutti gli esercizi completati. Chiudi la sessione con il riepilogo."));
+      main.appendChild(finishBtn);
+    }
     if (reducedItems.length) {
       const rest = el("div", "focus-rest");
-      rest.appendChild(el("div", "focus-rest-title", "Resto della scheda"));
+      rest.appendChild(el("div", "focus-rest-title", reducedItems.length === 1 ? "Resto della scheda · 1 esercizio" : "Resto della scheda · " + reducedItems.length + " esercizi"));
       reducedItems.forEach(item => {
-        const done = isItemDone(item);
         let progTxt;
         if (item.type === "circuit") {
           const p = state.progress[item.id] || { completedRounds: 0, currentStepIndex: 0 };
@@ -1041,17 +1093,16 @@ function renderWorkout() {
         } else {
           progTxt = Math.max(0, Math.min(item.sets, Number(state.progress[item.id]) || 0)) + "/" + item.sets + " serie";
         }
-        const line = el("div", "focus-rest-item" + (done ? " done" : ""));
-        line.innerHTML = `<span>${done ? "✓ " : ""}${escapeHtml(item.name || (item.type === "circuit" ? "Circuito" : "Esercizio"))}</span><small>${escapeHtml(progTxt)}</small>`;
+        const line = el("div", "focus-rest-item");
+        line.innerHTML = `<span>${escapeHtml(item.name || (item.type === "circuit" ? "Circuito" : "Esercizio"))}</span><small>${escapeHtml(progTxt)}</small>`;
         rest.appendChild(line);
       });
       main.appendChild(rest);
     }
+    if (currentItem) main.appendChild(finishBtn);
+  } else {
+    main.appendChild(finishBtn);
   }
-
-  const finishBtn = el("button", "finish-btn", "🏁 Termina allenamento");
-  finishBtn.addEventListener("click", () => openFinishWorkout(plan));
-  main.appendChild(finishBtn);
   if (focusOn) requestAnimationFrame(() => { main.scrollTop = 0; });
 }
 
@@ -1060,7 +1111,7 @@ function maybeCelebrate(plan) {
   const doneEx = plan.phases.reduce((s, ph) => s + ph.exercises.filter(e => isItemDone(e)).length, 0);
   if (totalEx > 0 && doneEx === totalEx && !state.celebratedSession) {
     state.celebratedSession = true;
-    toast("Tutti gli esercizi completati! Premi 🏁 Termina allenamento per il riepilogo.", 3800);
+    toast("Tutti gli esercizi completati. Premi Termina allenamento per il riepilogo.", 3800);
   }
 }
 
@@ -1616,7 +1667,7 @@ function showSessionSummary(session, previous) {
   const field = $("#confettiField");
   field.innerHTML = "";
   if (full) {
-    const colors = ["#ff4d1c", "#ede7da", "#7fb069", "#d4c9a8", "#e15252"];
+    const colors = [chartColor(1), chartColor(0), chartColor(3), chartColor(2), chartColor(4)];
     for (let i = 0; i < 40; i++) {
       const piece = el("div", "confetti-piece");
       piece.style.left = Math.random() * 100 + "%";
@@ -1901,6 +1952,7 @@ function restoreTimerState() {
     if (saved.stopwatch.running && saved.stopwatch.startedAt) {
       stopwatch.running = true; stopwatch.startedAt = saved.stopwatch.startedAt;
       startClockInterval("stopwatch");
+      widgetMode = "stopwatch";
     }
   }
 }
@@ -1992,25 +2044,31 @@ function playBeep(times, freq) {
 
 function toggleClock(which) {
   if (which === "timer") {
-    restTimer.running = !restTimer.running;
     if (restTimer.running) {
+      // Read the remaining time BEFORE flipping `running`: the helpers only
+      // count while running, so doing it after would put the pause value back
+      // to the starting time.
+      restTimer.remaining = Math.max(0, Math.round((restTimer.endAt - Date.now()) / 1000));
+      restTimer.endAt = null;
+      restTimer.running = false;
+      stopClockInterval("timer");
+    } else {
       if (restTimer.remaining <= 0) restTimer.remaining = restTimer.baseSeconds;
+      restTimer.running = true;
       restTimer.endAt = Date.now() + restTimer.remaining * 1000;
       startClockInterval("timer");
-    } else {
-      restTimer.remaining = restTimerRemaining();
-      restTimer.endAt = null;
-      stopClockInterval("timer");
     }
   } else {
-    stopwatch.running = !stopwatch.running;
     if (stopwatch.running) {
-      stopwatch.startedAt = Date.now();
-      startClockInterval("stopwatch");
-    } else {
+      // Freeze the elapsed time first, then mark it paused.
       stopwatch.baseElapsed = stopwatchElapsed();
       stopwatch.startedAt = null;
+      stopwatch.running = false;
       stopClockInterval("stopwatch");
+    } else {
+      stopwatch.running = true;
+      stopwatch.startedAt = Date.now();
+      startClockInterval("stopwatch");
     }
   }
   saveTimerState();
@@ -2345,24 +2403,107 @@ function restorePresetState() {
   refreshPresetUI();
 }
 
-/* ---- timer widget: docked above the bottom nav (never covers content) ---- */
+/* ---- floating, draggable timer widget ---- */
+const K_TIMER_POS = "mca_timer_widget_pos";
+const TIMER_WIDGET_EXPANDED_W = 252;
+let timerWidgetSuppressClick = false;
+function clampWidgetPosition() {
+  const w = $("#timerWidget");
+  if (!w) return;
+  if (!w.style.left || w.style.left === "auto") return;
+  const rect = w.getBoundingClientRect();
+  const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+  const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+  const left = Math.min(Math.max(8, parseFloat(w.style.left) || 8), maxLeft);
+  const top = Math.min(Math.max(8, parseFloat(w.style.top) || 8), maxTop);
+  w.style.left = left + "px"; w.style.top = top + "px";
+}
+function restoreWidgetPosition() {
+  const w = $("#timerWidget");
+  if (!w) return;
+  const saved = JSON.parse(localStorage.getItem(K_TIMER_POS) || "null");
+  if (!saved || typeof saved.left !== "number" || typeof saved.top !== "number") return;
+  w.style.right = "auto"; w.style.bottom = "auto";
+  w.style.left = saved.left + "px"; w.style.top = saved.top + "px";
+  requestAnimationFrame(clampWidgetPosition);
+}
+function saveWidgetPosition() {
+  const w = $("#timerWidget");
+  if (!w || !w.style.left || w.style.left === "auto") return;
+  const rect = w.getBoundingClientRect();
+  localStorage.setItem(K_TIMER_POS, JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }));
+}
 function expandTimerWidget() {
   // Every time you re-open the widget, default back to the Timer tab —
   // unless the stopwatch is actively running, in which case that's
   // clearly what you're using and it stays in view.
   if (!stopwatch.running) widgetMode = "timer";
   const w = $("#timerWidget");
+  if (w.style.left && w.style.left !== "auto") {
+    const rect = w.getBoundingClientRect();
+    const nextLeft = Math.min(rect.left, Math.max(8, window.innerWidth - TIMER_WIDGET_EXPANDED_W - 8));
+    w.style.left = nextLeft + "px";
+  }
   w.classList.remove("collapsed"); w.classList.add("expanded");
   refreshAllTimerDisplays();
+  setTimeout(clampWidgetPosition, 280);
 }
 function collapseTimerWidget() {
   const w = $("#timerWidget");
   w.classList.remove("expanded"); w.classList.add("collapsed");
+  setTimeout(clampWidgetPosition, 280);
+}
+function wireWidgetDrag() {
+  const w = $("#timerWidget");
+  if (!w) return;
+  let dragging = false, moved = false, startX = 0, startY = 0, startLeft = 0, startTop = 0;
+
+  function onDown(e, handle) {
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const rect = w.getBoundingClientRect();
+    dragging = true; moved = false;
+    startX = e.clientX; startY = e.clientY; startLeft = rect.left; startTop = rect.top;
+    try { handle.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  function onMove(e) {
+    if (!dragging) return;
+    const dx = e.clientX - startX, dy = e.clientY - startY;
+    if (!moved && Math.abs(dx) <= 6 && Math.abs(dy) <= 6) return;
+    if (!moved) { moved = true; w.style.right = "auto"; w.style.bottom = "auto"; }
+    if (e.cancelable) e.preventDefault();
+    w.style.left = (startLeft + dx) + "px";
+    w.style.top = (startTop + dy) + "px";
+    clampWidgetPosition();
+  }
+  function onUp() {
+    if (!dragging) return;
+    dragging = false;
+    if (moved) {
+      saveWidgetPosition();
+      timerWidgetSuppressClick = true;
+      setTimeout(() => { timerWidgetSuppressClick = false; }, 80);
+    }
+  }
+  const bind = (handle) => {
+    if (!handle) return;
+    handle.addEventListener("pointerdown", (e) => onDown(e, handle));
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  };
+  bind($("#timerToggleBtn"));
+  bind($("#timerDragHandle"));
+  window.addEventListener("resize", clampWidgetPosition);
+  w.addEventListener("transitionend", clampWidgetPosition);
 }
 function wireTimer() {
-  try { localStorage.removeItem("mca_timer_widget_pos"); } catch (e) {}
+  restoreWidgetPosition();
+  wireWidgetDrag();
   const timerToggleBtn = $("#timerToggleBtn");
-  if (timerToggleBtn) timerToggleBtn.addEventListener("click", expandTimerWidget);
+  if (timerToggleBtn) timerToggleBtn.addEventListener("click", () => {
+    if (timerWidgetSuppressClick) { timerWidgetSuppressClick = false; return; }
+    if ($("#timerWidget").classList.contains("collapsed")) expandTimerWidget();
+  });
   restoreTimerState();
   $("#timerCloseBtn").addEventListener("click", collapseTimerWidget);
   document.querySelectorAll(".mode-timer-btn").forEach(b => b.addEventListener("click", () => { widgetMode = "timer"; refreshAllTimerDisplays(); }));
@@ -2920,7 +3061,7 @@ function openPlanForm(planId) {
             picker.appendChild(chip);
           });
           tnBlock.appendChild(picker);
-          tnBlock.appendChild(el("div", "gen-hint", "Tocca i titoli da mostrare durante l'allenamento con il pulsante 📝 Note tecniche sull'esercizio."));
+          tnBlock.appendChild(el("div", "gen-hint", "Tocca i titoli da mostrare durante l'allenamento con il pulsante Note tecniche sull'esercizio."));
         }
         exBlock.appendChild(tnBlock);
 
@@ -3064,13 +3205,13 @@ function renderGoalCard(g, achieved) {
     const curTxt = link.current === null ? "—" : formatProgressionNumber(link.current) + unitSuffix;
     const targetTxt = formatProgressionNumber(link.target) + unitSuffix;
     html += `<div class="goal-link">
-      <div class="goal-link-head"><span>🚀 ${escapeHtml(link.exercise)}</span><strong>${link.percent}%</strong></div>
+      <div class="goal-link-head"><span>${escapeHtml(link.exercise)}</span><strong>${link.percent}%</strong></div>
       <div class="goal-progress" role="progressbar" aria-label="Avanzamento obiettivo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${link.percent}"><div class="goal-progress-fill" style="width:${link.percent}%"></div></div>
       <div class="goal-link-vals"><span>Attuale: <strong>${escapeHtml(curTxt)}</strong></span><span>Target: <strong>${escapeHtml(targetTxt)}</strong></span></div>`;
     if (link.current === null) html += `<div class="goal-link-missing">Nessun massimale registrato per ${escapeHtml(link.exercise)}.</div>`;
     if (!achieved) {
       const cd = goalCountdownInfo(g.targetDate);
-      if (cd) html += `<div class="goal-countdown${cd.overdue ? " overdue" : (cd.days === 0 ? " today" : "")}">⏳ ${escapeHtml(cd.text)}</div>`;
+      if (cd) html += `<div class="goal-countdown${cd.overdue ? " overdue" : (cd.days === 0 ? " today" : "")}">${escapeHtml(cd.text)}</div>`;
     }
     html += `</div>`;
   }
@@ -3078,7 +3219,7 @@ function renderGoalCard(g, achieved) {
   const actionsRow = el("div", "goal-actions");
   if (!achieved) {
     const markBtn = el("button", "mark-achieved", "✓ Segna come raggiunto");
-    markBtn.addEventListener("click", () => { g.achievedDate = todayIso(); saveGoals(); renderGoals(); toast("Obiettivo raggiunto! 🎉"); });
+    markBtn.addEventListener("click", () => { g.achievedDate = todayIso(); saveGoals(); renderGoals(); toast("Obiettivo raggiunto!"); });
     actionsRow.appendChild(markBtn);
   }
   const editBtn = el("button", "", "Modifica"); editBtn.addEventListener("click", () => openGoalForm(g.id));
@@ -3321,7 +3462,7 @@ function openGoalDotInfo(dots) {
   content.appendChild(el("h3", "", dots.length > 1 ? "Obiettivi in questa data" : "Obiettivo"));
   dots.forEach(d => {
     const card = el("div", "goal-card" + (d.kind === "achieved" ? " achieved" : ""));
-    let html = `<div class="goal-title"><span>${escapeHtml(d.goal.title)}</span><span class="badge-achieved" style="${d.kind === 'achieved' ? '' : 'border-color:#c58bf2;color:#c58bf2;'}">${d.kind === "achieved" ? "Raggiunto" : "Scadenza"}</span></div>`;
+    let html = `<div class="goal-title"><span>${escapeHtml(d.goal.title)}</span><span class="${d.kind === 'achieved' ? 'badge-achieved' : 'badge-deadline'}">${d.kind === "achieved" ? "Raggiunto" : "Scadenza"}</span></div>`;
     if (d.goal.description) html += `<div class="goal-desc">${escapeHtml(d.goal.description)}</div>`;
     html += `<div class="goal-dates"><span>Inizio: ${fmtDate(d.goal.startDate)}</span>${d.kind === "achieved" ? `<span>Raggiunto: ${fmtDate(d.goal.achievedDate)}</span>` : `<span>Scadenza: ${fmtDate(d.goal.targetDate)}</span>`}</div>`;
     card.innerHTML = html;
@@ -3617,10 +3758,10 @@ function renderJournalCharts() {
   if (!wrap) return;
   wrap.innerHTML = "";
   const grid = el("div", "jchart-grid");
-  grid.appendChild(buildJournalChart("Peso corporeo", "kg", "#ff4d1c", journalMetricPoints("weight"), null));
-  grid.appendChild(buildJournalChart("Sonno", "h", "#5b8dae", journalMetricPoints("sleep"), { min: 0 }));
-  grid.appendChild(buildJournalChart("Dolore", "/10", "#e15252", journalMetricPoints("pain"), { min: 0, max: 10 }));
-  grid.appendChild(buildJournalChart("Energia", "/5", "#7fb069", journalMetricPoints("energy"), { min: 1, max: 5 }));
+  grid.appendChild(buildJournalChart("Peso corporeo", "kg", chartColor(0), journalMetricPoints("weight"), null));
+  grid.appendChild(buildJournalChart("Sonno", "h", chartColor(2), journalMetricPoints("sleep"), { min: 0 }));
+  grid.appendChild(buildJournalChart("Dolore", "/10", chartColor(4), journalMetricPoints("pain"), { min: 0, max: 10 }));
+  grid.appendChild(buildJournalChart("Energia", "/5", chartColor(1), journalMetricPoints("energy"), { min: 1, max: 5 }));
   wrap.appendChild(grid);
 }
 function renderJournal() {
@@ -3637,10 +3778,10 @@ function renderJournal() {
   sorted.forEach(n => {
     const card = el("div", "note-card");
     const chips = [];
-    if (n.weight !== null && n.weight !== undefined && n.weight !== "") chips.push("⚖ " + escapeHtml(fmtNumIt(n.weight)) + " kg");
-    if (n.sleep !== null && n.sleep !== undefined && n.sleep !== "") chips.push("😴 " + escapeHtml(fmtNumIt(n.sleep)) + " h");
-    if (n.pain !== null && n.pain !== undefined && n.pain !== "") chips.push("🤕 " + escapeHtml(fmtNumIt(n.pain)) + "/10");
-    if (n.energy !== null && n.energy !== undefined && n.energy !== "") chips.push("⚡ " + escapeHtml(fmtNumIt(n.energy)) + "/5");
+    if (n.weight !== null && n.weight !== undefined && n.weight !== "") chips.push("Peso " + escapeHtml(fmtNumIt(n.weight)) + " kg");
+    if (n.sleep !== null && n.sleep !== undefined && n.sleep !== "") chips.push("Sonno " + escapeHtml(fmtNumIt(n.sleep)) + " h");
+    if (n.pain !== null && n.pain !== undefined && n.pain !== "") chips.push("Dolore " + escapeHtml(fmtNumIt(n.pain)) + "/10");
+    if (n.energy !== null && n.energy !== undefined && n.energy !== "") chips.push("Energia " + escapeHtml(fmtNumIt(n.energy)) + "/5");
     const metricsHtml = chips.length ? `<div class="n-metrics">${chips.join(" · ")}</div>` : "";
     card.innerHTML = `<div class="n-head"><div class="n-title">${escapeHtml(n.title || (n.isCheckin ? "Check-in" : "Senza titolo"))}</div><div class="n-date">${fmtDate(n.date)}</div></div>` +
       (n.body ? `<div class="n-body">${escapeHtml(n.body)}</div>` : "") + metricsHtml;
@@ -3791,11 +3932,11 @@ function openTechNoteForm(noteId) {
    list per exercise, and a hand-rolled scrollable SVG line chart
    (no external chart library, so it still works fully offline).
    ========================================================= */
-const MAXLIFT_COLORS = ["#ff4d1c", "#5b8dae", "#7fb069", "#c58bf2", "#e8c547", "#ede7da", "#e15252", "#4dd0c4"];
+const MAXLIFT_COLORS_FALLBACK = 8;
 function colorForExercise(name) {
   let hash = 0;
   for (let i = 0; i < name.length; i++) hash = (hash * 31 + name.charCodeAt(i)) >>> 0;
-  return MAXLIFT_COLORS[hash % MAXLIFT_COLORS.length];
+  return chartColor(hash % MAXLIFT_COLORS_FALLBACK);
 }
 
 let selectedMaxLiftExercise = "Tutti";
@@ -3927,7 +4068,7 @@ function buildLineChartSVG(series, showLegend) {
   // faint horizontal gridlines
   for (let i = 0; i <= 4; i++) {
     const gy = paddingYTop + (chartHeight - paddingYTop - paddingYBottom) * (i / 4);
-    svgInner += `<line x1="0" y1="${gy}" x2="${width}" y2="${gy}" stroke="#3a3527" stroke-width="1"/>`;
+    svgInner += `<line x1="0" y1="${gy}" x2="${width}" y2="${gy}" class="chart-gridline" stroke-width="1"/>`;
   }
   series.forEach(s => {
     const pts = s.points.map(p => `${xFor(allDates.indexOf(p.date))},${yFor(p.value)}`).join(" ");
@@ -3936,7 +4077,7 @@ function buildLineChartSVG(series, showLegend) {
   });
   allDates.forEach((d, idx) => {
     const short = d.slice(5).split("-").reverse().join("/");
-    svgInner += `<text x="${xFor(idx)}" y="${chartHeight - 4}" font-size="9" fill="#6b6558" text-anchor="middle" font-family="monospace">${short}</text>`;
+    svgInner += `<text x="${xFor(idx)}" y="${chartHeight - 4}" font-size="9" class="chart-axis-text" text-anchor="middle">${short}</text>`;
   });
 
   const chartWrap = el("div", "chart-wrap");
@@ -4064,8 +4205,15 @@ function wireGlobal() {
     if (getRestVibrationSetting()) vibratePhone([100]);
   });
   document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.view)));
-  document.querySelectorAll(".bottom-nav-btn").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.view)));
   document.querySelectorAll(".subview-tab").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.subview)));
+  document.querySelectorAll(".theme-option").forEach(btn => btn.addEventListener("click", () => setTheme(btn.dataset.themeOption)));
+  const drawerClose = $("#drawerCloseBtn");
+  if (drawerClose) drawerClose.addEventListener("click", closeDrawer);
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if ($("#sheetOverlay").classList.contains("open")) { closeSheet(); return; }
+    if ($("#drawer").classList.contains("open")) closeDrawer();
+  });
   $("#drawerAddPlan").addEventListener("click", () => { closeDrawer(); openPlanForm(null); });
   $("#btnAddPlanSettings").addEventListener("click", () => openPlanForm(null));
   $("#btnAddGoal").addEventListener("click", () => openGoalForm(null));
@@ -4118,17 +4266,17 @@ function renderBackupStatus() {
   const raw = localStorage.getItem(K_LAST_BACKUP_EXPORT);
   const ts = raw ? new Date(raw).getTime() : NaN;
   if (!raw || isNaN(ts)) {
-    node.textContent = "Ultimo backup: nessun export registrato.";
+    node.textContent = "Ultimo backup: nessun salvataggio registrato.";
     node.classList.remove("warn");
     return;
   }
   const when = new Date(ts).toLocaleString("it-IT", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const elapsed = Date.now() - ts;
-  let text = "Ultimo backup esportato: " + when + ".";
+  let text = "Ultimo backup: " + when + ".";
   const stale = elapsed > BACKUP_REMINDER_MS;
   if (stale) {
     const days = Math.floor(elapsed / 86400000);
-    text += " Sono passati " + days + " giorni: esporta un nuovo backup.";
+    text += " Sono passati " + days + " giorni: esporta un nuovo backup o attiva quello automatico.";
   }
   node.textContent = text;
   node.classList.toggle("warn", stale);
@@ -4161,13 +4309,12 @@ function getSettingsSnapshot() {
     restVibration: getRestVibrationSetting()
   };
 }
-function exportBackup() {
+function buildBackupPayload() {
   saveProgress();
-  const exportedAt = new Date().toISOString();
-  const payload = {
+  return {
     app: "MyCalisthenicsApp",
     version: 2,
-    exportedAt,
+    exportedAt: new Date().toISOString(),
     plans: state.plans,
     goals: state.goals,
     calendar: state.calendar,
@@ -4182,6 +4329,9 @@ function exportBackup() {
     settings: getSettingsSnapshot(),
     lastPlanId: state.currentPlanId
   };
+}
+function exportBackup() {
+  const payload = buildBackupPayload();
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
@@ -4189,9 +4339,262 @@ function exportBackup() {
   a.download = "mycalisthenicsapp-backup-" + todayIso() + ".json";
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 2000);
-  localStorage.setItem(K_LAST_BACKUP_EXPORT, exportedAt);
+  localStorage.setItem(K_LAST_BACKUP_EXPORT, payload.exportedAt);
   renderBackupStatus();
   toast("Backup scaricato.");
+}
+
+/* =========================================================
+   WEEKLY AUTO BACKUP — one fixed file in a folder picked by the user.
+   The directory handle lives in IndexedDB; the browser may ask again for
+   write permission on a later visit (Android Chrome does not persist it),
+   so a small in-app nudge lets the user re-authorise it with one tap.
+   ========================================================= */
+const AUTO_BACKUP_INTERVAL_MS = 7 * 24 * 60 * 60 * 1000;
+const AUTO_BACKUP_FILE = "mycalisthenicsapp-backup-auto.json";
+const AUTO_BACKUP_DB = "mca_files_v1";
+const AUTO_BACKUP_STORE = "handles";
+const AUTO_BACKUP_KEY = "backup-folder";
+let autoBackupMemoryHandle = null; // session fallback when IndexedDB cannot store the handle
+let autoBackupBusy = false;
+let autoBackupNeedsPermission = false;
+
+function autoBackupSupported() { return typeof window.showDirectoryPicker === "function"; }
+function getAutoBackupEnabled() { return localStorage.getItem(K_AUTO_BACKUP_ENABLED) === "1"; }
+function getAutoBackupFolderName() { return localStorage.getItem(K_AUTO_BACKUP_FOLDER) || ""; }
+function getAutoBackupLast() {
+  const raw = localStorage.getItem(K_AUTO_BACKUP_LAST);
+  const ts = raw ? new Date(raw).getTime() : NaN;
+  return isNaN(ts) ? 0 : ts;
+}
+function autoBackupDue() {
+  const last = getAutoBackupLast();
+  return !last || Date.now() - last >= AUTO_BACKUP_INTERVAL_MS;
+}
+function openAutoBackupDB() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) { reject(new Error("IndexedDB non disponibile")); return; }
+    const req = indexedDB.open(AUTO_BACKUP_DB, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(AUTO_BACKUP_STORE)) req.result.createObjectStore(AUTO_BACKUP_STORE);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error || new Error("Errore IndexedDB"));
+  });
+}
+async function saveFolderHandle(handle) {
+  autoBackupMemoryHandle = handle;
+  try {
+    const db = await openAutoBackupDB();
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(AUTO_BACKUP_STORE, "readwrite");
+      tx.objectStore(AUTO_BACKUP_STORE).put(handle, AUTO_BACKUP_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error || new Error("Errore di scrittura"));
+    });
+    db.close();
+  } catch (e) { /* the in-memory handle still works for this session */ }
+}
+async function loadFolderHandle() {
+  if (autoBackupMemoryHandle) return autoBackupMemoryHandle;
+  try {
+    const db = await openAutoBackupDB();
+    const handle = await new Promise((resolve, reject) => {
+      const tx = db.transaction(AUTO_BACKUP_STORE, "readonly");
+      const req = tx.objectStore(AUTO_BACKUP_STORE).get(AUTO_BACKUP_KEY);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error || new Error("Errore di lettura"));
+    });
+    db.close();
+    if (handle) autoBackupMemoryHandle = handle;
+    return handle || null;
+  } catch (e) { return null; }
+}
+async function ensureFolderPermission(handle, ask) {
+  if (!handle) return false;
+  const opts = { mode: "readwrite" };
+  try {
+    let perm = "granted";
+    if (typeof handle.queryPermission === "function") perm = await handle.queryPermission(opts);
+    if (perm === "granted") return true;
+    if (!ask || typeof handle.requestPermission !== "function") return false;
+    perm = await handle.requestPermission(opts);
+    return perm === "granted";
+  } catch (e) { return false; }
+}
+async function writeBackupToFolder(handle) {
+  const payload = buildBackupPayload();
+  // Fixed filename: every run replaces the previous backup, so a single file remains.
+  const fileHandle = await handle.getFileHandle(AUTO_BACKUP_FILE, { create: true });
+  const writable = await fileHandle.createWritable();
+  await writable.write(JSON.stringify(payload, null, 2));
+  await writable.close();
+  // Remove any older auto-backup file (for example date-stamped copies).
+  try {
+    if (typeof handle.entries === "function") {
+      for await (const [name, entry] of handle.entries()) {
+        if (name !== AUTO_BACKUP_FILE && entry && entry.kind === "file" && /^mycalisthenicsapp-backup-auto.*\.json$/i.test(name)) {
+          try { await handle.removeEntry(name); } catch (e) {}
+        }
+      }
+    }
+  } catch (e) {}
+  const nowIso = new Date().toISOString();
+  localStorage.setItem(K_AUTO_BACKUP_LAST, nowIso);
+  localStorage.setItem(K_LAST_BACKUP_EXPORT, payload.exportedAt);
+  try { localStorage.removeItem(K_AUTO_BACKUP_SNOOZE); } catch (e) {}
+  return nowIso;
+}
+async function runAutoBackup(askPermission) {
+  if (autoBackupBusy) return false;
+  const handle = await loadFolderHandle();
+  if (!handle) {
+    if (askPermission) toast("Scegli prima la cartella di destinazione.");
+    return false;
+  }
+  autoBackupBusy = true;
+  let ok = false;
+  try {
+    const granted = await ensureFolderPermission(handle, askPermission);
+    if (!granted) {
+      if (askPermission) toast("Permesso alla cartella non concesso.");
+      return false;
+    }
+    await writeBackupToFolder(handle);
+    ok = true;
+    return true;
+  } catch (e) {
+    if (askPermission) toast("Backup non riuscito: " + (e && e.message ? e.message : "errore di scrittura") + ". Prova a scegliere di nuovo la cartella.");
+    return false;
+  } finally {
+    autoBackupBusy = false;
+    if (ok) autoBackupNeedsPermission = false;
+    renderBackupStatus();
+    renderAutoBackupUI();
+    updateAutoBackupNudge();
+  }
+}
+function updateAutoBackupNudge() {
+  const nudge = $("#autoBackupNudge");
+  if (!nudge) return;
+  const snoozed = Number(localStorage.getItem(K_AUTO_BACKUP_SNOOZE) || 0) > Date.now();
+  const show = autoBackupNeedsPermission && getAutoBackupEnabled() && autoBackupDue() && !snoozed;
+  nudge.classList.toggle("hidden", !show);
+}
+async function checkScheduledBackup() {
+  if (!getAutoBackupEnabled()) { autoBackupNeedsPermission = false; updateAutoBackupNudge(); return; }
+  if (!autoBackupSupported()) return;
+  const handle = await loadFolderHandle();
+  if (!handle) return;
+  if (!autoBackupDue()) { autoBackupNeedsPermission = false; updateAutoBackupNudge(); return; }
+  const granted = await ensureFolderPermission(handle, false);
+  if (granted) {
+    autoBackupNeedsPermission = false;
+    const ok = await runAutoBackup(false);
+    if (ok) toast("Backup settimanale salvato nella cartella scelta.", 3200);
+    else autoBackupNeedsPermission = true;
+  } else {
+    autoBackupNeedsPermission = true;
+  }
+  updateAutoBackupNudge();
+  renderAutoBackupUI();
+}
+async function chooseAutoBackupFolder() {
+  if (!autoBackupSupported()) {
+    toast("Questo browser non supporta la scelta della cartella: usa Esporta backup.");
+    return;
+  }
+  try {
+    const handle = await window.showDirectoryPicker({ id: "mca-backup", mode: "readwrite", startIn: "documents" });
+    await saveFolderHandle(handle);
+    localStorage.setItem(K_AUTO_BACKUP_FOLDER, handle.name || "Cartella scelta");
+    localStorage.setItem(K_AUTO_BACKUP_ENABLED, "1");
+    autoBackupNeedsPermission = false;
+    const ok = await runAutoBackup(true);
+    renderAutoBackupUI();
+    if (ok) toast("Cartella salvata. Backup eseguito ora.");
+  } catch (e) {
+    if (e && e.name === "AbortError") return;
+    toast("Cartella non selezionata: " + (e && e.message ? e.message : "errore") + ".");
+  }
+}
+function renderAutoBackupUI() {
+  const supported = autoBackupSupported();
+  const enabled = getAutoBackupEnabled();
+  const folder = getAutoBackupFolderName();
+  const toggle = $("#autoBackupToggle");
+  if (toggle) {
+    const on = enabled && supported;
+    toggle.classList.toggle("on", on);
+    toggle.setAttribute("aria-checked", on ? "true" : "false");
+    toggle.disabled = !supported;
+    toggle.title = supported ? "" : "La scelta della cartella non è supportata su questo browser.";
+  }
+  const folderEl = $("#autoBackupFolder");
+  if (folderEl) folderEl.textContent = folder ? "Cartella: " + folder : "Nessuna cartella scelta";
+  const btnFolder = $("#btnChooseBackupFolder"), btnNow = $("#btnAutoBackupNow");
+  if (btnFolder) btnFolder.disabled = !supported;
+  if (btnNow) btnNow.disabled = !supported || !folder;
+  const statusEl = $("#autoBackupStatus"), hintEl = $("#autoBackupHint");
+  let status = "";
+  let hint = "";
+  if (!supported) {
+    status = "Non disponibile su questo browser.";
+    hint = "La scelta della cartella funziona su Chrome ed Edge (computer e Android aggiornato). In alternativa usa Esporta backup.";
+  } else if (!enabled) {
+    status = folder ? "Disattivato. Cartella: " + folder + "." : "Disattivato.";
+  } else if (!folder) {
+    status = "Scegli una cartella per attivarlo.";
+  } else {
+    const last = getAutoBackupLast();
+    const nextStr = new Date(last ? last + AUTO_BACKUP_INTERVAL_MS : Date.now()).toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" });
+    const lastStr = last ? new Date(last).toLocaleString("it-IT", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "mai";
+    if (autoBackupNeedsPermission && autoBackupDue()) status = "Da autorizzare: tocca Esegui ora per salvare il backup.";
+    else if (autoBackupDue()) status = "Pronto: il prossimo salvataggio parte all'apertura dell'app.";
+    else status = "Prossimo backup: " + nextStr + ". Ultimo: " + lastStr + ".";
+    hint = "Il file resta uno solo: " + AUTO_BACKUP_FILE + ". Su Android Chrome l'accesso alla cartella può durare una sola sessione: in quel caso l'app mostra un avviso per autorizzarlo con un tocco.";
+  }
+  if (statusEl) statusEl.textContent = status;
+  if (hintEl) hintEl.textContent = hint;
+}
+function wireAutoBackup() {
+  const toggle = $("#autoBackupToggle"), choose = $("#btnChooseBackupFolder"), now = $("#btnAutoBackupNow");
+  if (toggle) toggle.addEventListener("click", async () => {
+    if (!autoBackupSupported()) { toast("Questo browser non supporta il backup su cartella."); return; }
+    if (getAutoBackupEnabled()) {
+      localStorage.setItem(K_AUTO_BACKUP_ENABLED, "0");
+      autoBackupNeedsPermission = false;
+      renderAutoBackupUI(); updateAutoBackupNudge();
+      return;
+    }
+    if (!getAutoBackupFolderName()) { await chooseAutoBackupFolder(); return; }
+    localStorage.setItem(K_AUTO_BACKUP_ENABLED, "1");
+    const ok = await runAutoBackup(true);
+    if (!ok) autoBackupNeedsPermission = autoBackupDue();
+    renderAutoBackupUI(); updateAutoBackupNudge();
+    if (ok) toast("Backup automatico attivato. Backup salvato ora.");
+  });
+  if (choose) choose.addEventListener("click", chooseAutoBackupFolder);
+  if (now) now.addEventListener("click", async () => {
+    if (!getAutoBackupFolderName()) { await chooseAutoBackupFolder(); return; }
+    const ok = await runAutoBackup(true);
+    if (ok) toast("Backup salvato nella cartella scelta.");
+  });
+  const nudgeSave = $("#autoBackupNudgeSave"), nudgeDismiss = $("#autoBackupNudgeDismiss");
+  if (nudgeSave) nudgeSave.addEventListener("click", async () => {
+    const ok = await runAutoBackup(true);
+    if (ok) toast("Backup settimanale salvato.");
+    else { autoBackupNeedsPermission = true; updateAutoBackupNudge(); renderAutoBackupUI(); }
+  });
+  if (nudgeDismiss) nudgeDismiss.addEventListener("click", () => {
+    // Snooze for one day: the check on the next visit will remind again if still due.
+    localStorage.setItem(K_AUTO_BACKUP_SNOOZE, String(Date.now() + 24 * 60 * 60 * 1000));
+    updateAutoBackupNudge();
+  });
+  renderAutoBackupUI();
+  updateAutoBackupNudge();
+  checkScheduledBackup();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) checkScheduledBackup(); });
 }
 function mergeStrings(existing, incoming) {
   if (!Array.isArray(incoming)) return 0;
@@ -4727,15 +5130,17 @@ function initRouting() {
     try { history.replaceState({ view: state.currentView }, "", targetHash); }
     catch (e) { location.hash = targetHash; }
   }
-  syncBottomNav(state.currentView);
+  syncNavState(state.currentView);
   window.addEventListener("popstate", applyHashRoute);
   window.addEventListener("hashchange", applyHashRoute);
 }
 
 function init() {
+  applyTheme(getTheme());
   loadState();
   wireGlobal();
   wireTimer();
+  wireAutoBackup();
   registerServiceWorker();
   initRouting();
   renderDrawer();
