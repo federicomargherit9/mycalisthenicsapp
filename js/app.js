@@ -5,7 +5,6 @@
    STORAGE KEYS
    ========================================================= */
 const K_PLANS = "mca_plans_v2";
-const K_TRACKS = "mca_tracks_v2";
 const K_PROGRESS_PREFIX = "mca_progress_";
 const K_LAST_PLAN = "mca_last_plan";
 const K_GOALS = "mca_goals_v1";
@@ -14,8 +13,15 @@ const K_JOURNAL = "mca_journal_v1";
 const K_TECH_NOTES = "mca_tech_notes_v1";
 const K_MAX_LIFTS = "mca_max_lifts_v1";
 const K_MAX_LIFT_ORDER = "mca_max_lift_order_v1";
-const K_MUSIC_SECTIONS = "mca_music_sections_v1";
 const K_PLAN_GROUP_ORDER = "mca_plan_group_order_v1";
+const K_EXERCISE_HISTORY = "mca_exercise_history_v1";
+const K_SESSIONS = "mca_sessions_v1";
+const K_SESSION_START_PREFIX = "mca_session_started_";
+const K_FOCUS_MODE = "mca_focus_mode";
+const K_REST_SOUND = "mca_rest_sound";
+const K_REST_VIBRATION = "mca_rest_vibration";
+const K_PRESET_CONFIG = "mca_preset_config_v1";
+const K_PRESET_STATE = "mca_preset_state_v1";
 
 /* =========================================================
    MOTIVATIONAL QUOTES
@@ -92,29 +98,25 @@ function seedPlans() {
   ];
 }
 
-/* Default section names — used to seed state.musicSections the first time */
-const DEFAULT_MUSIC_SECTIONS = ["Riscaldamento / Equilibrio", "Forza massima", "Volume di spinta", "Defaticamento"];
-
-function seedTracks() { return []; }
-
 /* =========================================================
    STATE
    ========================================================= */
 const state = {
-  plans: [], tracks: [], goals: [], calendar: {}, journal: [], techNotes: [], maxLifts: [], maxLiftOrder: [],
-  musicSections: [], planGroupOrder: [],
+  plans: [], goals: [], calendar: {}, journal: [], techNotes: [], maxLifts: [], maxLiftOrder: [],
+  planGroupOrder: [], exerciseHistory: {}, sessions: [],
   currentPlanId: null, progress: {},
-  currentTrackId: null, playlistOpen: false,
-  playQueue: [], queueIndex: -1,
   currentView: "workout",
-  celebratedSession: false
+  celebratedSession: false,
+  focusMode: localStorage.getItem(K_FOCUS_MODE) === "1"
 };
 
 function loadState() {
   state.plans = JSON.parse(localStorage.getItem(K_PLANS) || "null") || seedPlans();
   state.plans.forEach(p => { if (!p.group) p.group = "Generale"; if (p.estimatedMinutes === undefined) p.estimatedMinutes = 0; if (p.archived === undefined) p.archived = false; p.phases.forEach(ph => { if (ph.restAfter === undefined) ph.restAfter = 0; ph.exercises.forEach(e => { if (e.restAfter === undefined) e.restAfter = 0; if (e.repScheme === undefined) e.repScheme = null; }); }); });
-  state.tracks = JSON.parse(localStorage.getItem(K_TRACKS) || "null") || seedTracks();
-  state.tracks.forEach(t => { if (t.src === undefined) t.src = ""; if (t.durationSec === undefined) t.durationSec = null; });
+  // Music player was removed: drop its old local data if still present.
+  localStorage.removeItem("mca_tracks_v2");
+  localStorage.removeItem("mca_tracks_v1");
+  localStorage.removeItem("mca_music_sections_v1");
   state.goals = JSON.parse(localStorage.getItem(K_GOALS) || "[]");
 
   // Calendar: migrate from the old "one entry per day" shape to "array of entries per day",
@@ -137,19 +139,19 @@ function loadState() {
   state.techNotes = JSON.parse(localStorage.getItem(K_TECH_NOTES) || "[]");
   state.maxLifts = JSON.parse(localStorage.getItem(K_MAX_LIFTS) || "[]");
   state.maxLifts.forEach((e, i) => { if (!e.createdAt) e.createdAt = i; if (e.unit === undefined) e.unit = ""; if (e.note === undefined) e.note = ""; });
+  state.exerciseHistory = JSON.parse(localStorage.getItem(K_EXERCISE_HISTORY) || "{}") || {};
+  if (!state.exerciseHistory || typeof state.exerciseHistory !== "object" || Array.isArray(state.exerciseHistory)) state.exerciseHistory = {};
+  state.sessions = sanitizeSessionsList(JSON.parse(localStorage.getItem(K_SESSIONS) || "[]"));
+  state.sessions.forEach(s => { if (!s.id) s.id = uid("ses"); });
   state.maxLiftOrder = JSON.parse(localStorage.getItem(K_MAX_LIFT_ORDER) || "null") || [];
   state.maxLifts.forEach(e => { if (!state.maxLiftOrder.includes(e.exercise)) state.maxLiftOrder.push(e.exercise); });
-
-  state.musicSections = JSON.parse(localStorage.getItem(K_MUSIC_SECTIONS) || "null") || DEFAULT_MUSIC_SECTIONS.slice();
-  // Make sure every category actually used by a saved track is represented too.
-  state.tracks.forEach(t => { if (t.category && !state.musicSections.includes(t.category)) state.musicSections.push(t.category); });
 
   const groups = [];
   state.plans.forEach(p => { if (!groups.includes(p.group)) groups.push(p.group); });
   state.planGroupOrder = JSON.parse(localStorage.getItem(K_PLAN_GROUP_ORDER) || "null") || groups.slice();
   groups.forEach(g => { if (!state.planGroupOrder.includes(g)) state.planGroupOrder.push(g); });
 
-  savePlans(); saveTracks(); saveCalendar(); saveMusicSections(); savePlanGroupOrder();
+  savePlans(); saveCalendar(); savePlanGroupOrder();
   state.currentPlanId = localStorage.getItem(K_LAST_PLAN) || (state.plans[0] && state.plans[0].id) || null;
   const cp = state.plans.find(p => p.id === state.currentPlanId);
   if (!cp || cp.archived) {
@@ -159,14 +161,14 @@ function loadState() {
   loadProgressForCurrentPlan();
 }
 function savePlans() { localStorage.setItem(K_PLANS, JSON.stringify(state.plans)); }
-function saveTracks() { localStorage.setItem(K_TRACKS, JSON.stringify(state.tracks)); }
 function saveGoals() { localStorage.setItem(K_GOALS, JSON.stringify(state.goals)); }
 function saveCalendar() { localStorage.setItem(K_CALENDAR, JSON.stringify(state.calendar)); }
 function saveJournal() { localStorage.setItem(K_JOURNAL, JSON.stringify(state.journal)); }
 function saveTechNotes() { localStorage.setItem(K_TECH_NOTES, JSON.stringify(state.techNotes)); }
+function saveExerciseHistory() { localStorage.setItem(K_EXERCISE_HISTORY, JSON.stringify(state.exerciseHistory)); }
+function saveSessions() { localStorage.setItem(K_SESSIONS, JSON.stringify(state.sessions)); }
 function saveMaxLifts() { localStorage.setItem(K_MAX_LIFTS, JSON.stringify(state.maxLifts)); }
 function saveMaxLiftOrder() { localStorage.setItem(K_MAX_LIFT_ORDER, JSON.stringify(state.maxLiftOrder)); }
-function saveMusicSections() { localStorage.setItem(K_MUSIC_SECTIONS, JSON.stringify(state.musicSections)); }
 function savePlanGroupOrder() { localStorage.setItem(K_PLAN_GROUP_ORDER, JSON.stringify(state.planGroupOrder)); }
 function ensureGroupInOrder(name) { if (name && !state.planGroupOrder.includes(name)) { state.planGroupOrder.push(name); savePlanGroupOrder(); } }
 function orderedGroups() {
@@ -178,7 +180,11 @@ function orderedGroups() {
 }
 
 const K_AUTO_REST = "mca_auto_rest";
-function getAutoRestSetting() { return localStorage.getItem(K_AUTO_REST) === "1"; }
+const K_NOTIFY = "mca_notify_rest";
+const K_NOTIFY_PROMPTED = "mca_notify_prompted_v1";
+/* New installs (key never set) default both switches to ON; anyone who
+   already saved a choice keeps it. */
+function getAutoRestSetting() { const v = localStorage.getItem(K_AUTO_REST); return v === null ? true : v === "1"; }
 function setAutoRestSetting(on) { localStorage.setItem(K_AUTO_REST, on ? "1" : "0"); }
 function syncAutoRestToggleUI() {
   const btn = $("#autoRestToggle");
@@ -187,16 +193,30 @@ function syncAutoRestToggleUI() {
   btn.classList.toggle("on", on);
   btn.setAttribute("aria-checked", on ? "true" : "false");
 }
-
-const K_NOTIFY = "mca_notify_rest";
-function getNotifySetting() { return localStorage.getItem(K_NOTIFY) === "1" && "Notification" in window && Notification.permission === "granted"; }
+function getNotifyWantedSetting() { const v = localStorage.getItem(K_NOTIFY); return v === null ? true : v === "1"; }
+function getNotifySetting() { return getNotifyWantedSetting() && "Notification" in window && Notification.permission === "granted"; }
 function syncNotifyToggleUI() {
   const btn = $("#notifyToggle");
   if (!btn) return;
-  const wanted = localStorage.getItem(K_NOTIFY) === "1";
-  const on = wanted && "Notification" in window && Notification.permission === "granted";
+  const wanted = getNotifyWantedSetting();
+  const supported = "Notification" in window;
+  const perm = supported ? Notification.permission : "denied";
+  const on = wanted && perm !== "denied";
   btn.classList.toggle("on", on);
   btn.setAttribute("aria-checked", on ? "true" : "false");
+  btn.title = !supported ? "Le notifiche non sono supportate su questo browser." : (perm === "denied" ? "Notifiche bloccate dal browser." : (wanted && perm === "default" ? "Il permesso verrà chiesto al primo utilizzo." : ""));
+}
+function maybeRequestNotifyPermission() {
+  if (!getNotifyWantedSetting()) return;
+  if (!("Notification" in window)) return;
+  if (Notification.permission !== "default") return;
+  if (localStorage.getItem(K_NOTIFY_PROMPTED) === "1") return;
+  try {
+    localStorage.setItem(K_NOTIFY_PROMPTED, "1");
+    const res = Notification.requestPermission(() => syncNotifyToggleUI());
+    if (res && typeof res.then === "function") res.then(() => syncNotifyToggleUI()).catch(() => {});
+    else syncNotifyToggleUI();
+  } catch (e) {}
 }
 function notifyRestFinished() {
   if (!getNotifySetting() || !document.hidden || !("serviceWorker" in navigator)) return;
@@ -234,8 +254,8 @@ function loadUndoStacks() {
   const saved = JSON.parse(localStorage.getItem(K_UNDO_PREFIX + state.currentPlanId) || "null");
   if (saved) { undoStack = saved.undo || []; redoStack = saved.redo || []; }
 }
-function pushUndoAction(exerciseId, previousValue) {
-  undoStack.push({ exerciseId, previousValue });
+function pushUndoAction(exerciseId, previousValue, previousSets) {
+  undoStack.push({ exerciseId, previousValue, previousSets });
   if (undoStack.length > 30) undoStack.shift();
   redoStack = [];
   saveUndoStacks();
@@ -247,68 +267,35 @@ function applyProgressValue(exerciseId, value) {
 function undoLastAction() {
   const entry = undoStack.pop();
   if (!entry) { toast("Niente da annullare."); return; }
-  redoStack.push({ exerciseId: entry.exerciseId, previousValue: state.progress[entry.exerciseId] });
+  redoStack.push({ exerciseId: entry.exerciseId, previousValue: state.progress[entry.exerciseId], previousSets: entry.previousSets !== undefined ? snapshotSetsLog(entry.exerciseId) : undefined });
   applyProgressValue(entry.exerciseId, entry.previousValue);
+  if (entry.previousSets !== undefined) setExerciseSetsLog(entry.exerciseId, entry.previousSets);
   saveProgress(); saveUndoStacks();
 }
 function redoLastAction() {
   const entry = redoStack.pop();
   if (!entry) { toast("Niente da ripristinare."); return; }
-  undoStack.push({ exerciseId: entry.exerciseId, previousValue: state.progress[entry.exerciseId] });
+  undoStack.push({ exerciseId: entry.exerciseId, previousValue: state.progress[entry.exerciseId], previousSets: entry.previousSets !== undefined ? snapshotSetsLog(entry.exerciseId) : undefined });
   applyProgressValue(entry.exerciseId, entry.previousValue);
+  if (entry.previousSets !== undefined) setExerciseSetsLog(entry.exerciseId, entry.previousSets);
   saveProgress(); saveUndoStacks();
 }
 
 function loadProgressForCurrentPlan() {
   state.celebratedSession = false;
-  if (!state.currentPlanId) { state.progress = {}; undoStack = []; redoStack = []; return; }
+  progressionPrompted.clear();
+  if (!state.currentPlanId) { state.progress = {}; undoStack = []; redoStack = []; releaseWakeLock(); return; }
   loadUndoStacks();
-  state.progress = JSON.parse(localStorage.getItem(K_PROGRESS_PREFIX + state.currentPlanId) || "{}");
+  const parsed = JSON.parse(localStorage.getItem(K_PROGRESS_PREFIX + state.currentPlanId) || "{}");
+  state.progress = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  // A session already in progress from before this update has no start time yet:
+  // start counting from now so the duration is not lost.
+  const cp = getCurrentPlan();
+  if (cp && !getSessionStart(cp.id) && progressHasActivity(cp)) markSessionStarted(cp);
+  syncWakeLock();
 }
 function saveProgress() { if (state.currentPlanId) localStorage.setItem(K_PROGRESS_PREFIX + state.currentPlanId, JSON.stringify(state.progress)); }
 function getCurrentPlan() { return state.plans.find(p => p.id === state.currentPlanId) || null; }
-
-/* =========================================================
-   INDEXEDDB — uploaded audio blobs
-   ========================================================= */
-const AudioDB = (() => {
-  let dbp = null;
-  function open() {
-    if (dbp) return dbp;
-    dbp = new Promise((resolve, reject) => {
-      const req = indexedDB.open("mca-audio-db", 1);
-      req.onupgradeneeded = () => req.result.createObjectStore("audio");
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
-    });
-    return dbp;
-  }
-  async function put(id, blob) {
-    const db = await open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("audio", "readwrite");
-      tx.objectStore("audio").put(blob, id);
-      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
-    });
-  }
-  async function get(id) {
-    const db = await open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("audio", "readonly");
-      const req = tx.objectStore("audio").get(id);
-      req.onsuccess = () => resolve(req.result || null); req.onerror = () => reject(req.error);
-    });
-  }
-  async function remove(id) {
-    const db = await open();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("audio", "readwrite");
-      tx.objectStore("audio").delete(id);
-      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
-    });
-  }
-  return { put, get, remove };
-})();
 
 /* =========================================================
    DOM HELPERS
@@ -317,7 +304,7 @@ const $ = (sel) => document.querySelector(sel);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html !== undefined) e.innerHTML = html; return e; };
 function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])); }
 
-function toast(msg) {
+function toast(msg, durationMs) {
   let t = document.getElementById("mcaToast");
   if (!t) {
     t = el("div", ""); t.id = "mcaToast";
@@ -326,13 +313,18 @@ function toast(msg) {
   }
   t.textContent = msg; t.style.opacity = "1";
   clearTimeout(t._timer);
-  t._timer = setTimeout(() => { t.style.opacity = "0"; }, 2200);
+  t._timer = setTimeout(() => { t.style.opacity = "0"; }, durationMs || 2200);
 }
 
 function fmtDate(iso) {
   if (!iso) return "";
   const d = new Date(iso + "T00:00:00");
   return d.toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" });
+}
+function fmtDateTime(ts) {
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("it-IT", { day: "2-digit", month: "short", year: "numeric" }) + ", " + d.toLocaleTimeString("it-IT", { hour: "2-digit", minute: "2-digit" });
 }
 function todayIso() {
   // Build the date from local parts, not toISOString(): that returns UTC,
@@ -345,27 +337,60 @@ function todayIso() {
 /* =========================================================
    VIEW SWITCHING
    ========================================================= */
-const VIEW_TITLES = { workout: "MyCalisthenicsApp", goals: "Obiettivi", calendar: "Calendario", journal: "Diario", technotes: "Note tecniche", maxlifts: "Massimali", settings: "Impostazioni", timer: "Timer" };
+const VIEW_TITLES = { workout: "MyCalisthenicsApp", goals: "Obiettivi", calendar: "Calendario", history: "Storico", journal: "Diario", technotes: "Note tecniche", maxlifts: "Massimali", settings: "Impostazioni", timer: "Timer" };
+const HASH_VIEWS = ["workout", "goals", "calendar", "history", "journal", "technotes", "maxlifts", "settings", "timer"];
 const K_LAST_VIEW_STATE = "mca_last_view_state_v1";
 const RESUME_MAX_AGE_MS = 4 * 60 * 60 * 1000; // only resume if the app was left less than 4h ago
 
+function viewFromHash() {
+  const raw = String(location.hash || "").replace(/^#\/?/, "").split(/[?&]/)[0].trim().toLowerCase();
+  return HASH_VIEWS.includes(raw) ? raw : null;
+}
+function syncBottomNav(view) {
+  document.querySelectorAll(".bottom-nav-btn").forEach(b => {
+    const on = b.dataset.view === view || (b.dataset.view === "journal" && view === "technotes");
+    b.classList.toggle("active", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  document.querySelectorAll(".subview-tab").forEach(b => {
+    const on = b.dataset.subview === view;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-selected", on ? "true" : "false");
+  });
+}
 function switchView(view, isRestoring) {
+  if (!HASH_VIEWS.includes(view)) view = "workout";
   state.currentView = view;
-  ["workout", "goals", "calendar", "journal", "technotes", "maxlifts", "settings", "timer"].forEach(v => {
+  HASH_VIEWS.forEach(v => {
     $("#view-" + v).classList.toggle("hidden", v !== view);
   });
   $("#drawerAddPlanWrap").classList.toggle("hidden", view !== "workout");
-  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.view === view));
+  document.querySelectorAll(".nav-tab").forEach(b => b.classList.toggle("active", b.dataset.view === view || (b.dataset.view === "journal" && view === "technotes")));
   if (view === "workout") { $("#topbarTitle").innerHTML = "MyCalisthenics<span>App</span>"; renderWorkout(); if (isRestoring) restoreWorkoutScroll(); }
   else { $("#topbarTitle").textContent = VIEW_TITLES[view]; }
   if (view === "goals") renderGoals();
   if (view === "calendar") renderCalendar();
+  if (view === "history") renderHistory();
   if (view === "journal") renderJournal();
   if (view === "technotes") renderTechNotes();
   if (view === "maxlifts") renderMaxLifts();
-  if (view === "settings") { renderSettingsPlans(); renderSettingsArchive(); renderSettingsTracks(); renderMusicSections(); syncAutoRestToggleUI(); syncNotifyToggleUI(); }
+  if (view === "timer") refreshPresetUI();
+  if (view === "settings") { renderSettingsPlans(); renderSettingsArchive(); syncAutoRestToggleUI(); syncNotifyToggleUI(); syncRestAlertTogglesUI(); renderBackupStatus(); }
   closeDrawer();
-  if (!isRestoring) saveLastViewState();
+  syncBottomNav(view);
+  if (!isRestoring) {
+    const targetHash = "#/" + view;
+    if (location.hash !== targetHash) {
+      try { history.pushState({ view }, "", targetHash); }
+      catch (e) { location.hash = targetHash; }
+    }
+    saveLastViewState();
+  }
+}
+function applyHashRoute() {
+  const hv = viewFromHash() || "workout";
+  if (hv !== state.currentView) switchView(hv, true);
+  saveLastViewState();
 }
 
 function saveLastViewState() {
@@ -435,11 +460,247 @@ function fmtRest(sec) {
   return `${m}:${String(s).padStart(2, "0")}`;
 }
 
-function buildCircuitCard(circuit, phase, exIdxInPhase, plan) {
+/* =========================================================
+   SET LOGGING — optional per-set values (reps/seconds, load,
+   assistance, RIR, note). The set counts stay in state.progress
+   as before; extra values live in progress._sets so old progress
+   and old backups keep working unchanged.
+   ========================================================= */
+function normalizeSetLog(raw) {
+  const r = raw && typeof raw === "object" ? raw : {};
+  let rir = r.rir;
+  if (rir === "" || rir === undefined || rir === null) rir = null;
+  else { const n = parseInt(rir, 10); rir = (!isNaN(n) && n >= 0 && n <= 4) ? n : null; }
+  const clean = (v, max) => v === undefined || v === null ? "" : String(v).trim().slice(0, max);
+  return {
+    reps: clean(r.reps, 24),
+    loadKg: clean(r.loadKg, 16),
+    assistance: clean(r.assistance, 40),
+    rir,
+    note: clean(r.note, 120)
+  };
+}
+function getExerciseSetsLog(exerciseId) {
+  const bucket = state.progress && state.progress._sets;
+  if (!bucket || typeof bucket !== "object" || Array.isArray(bucket) || !Array.isArray(bucket[exerciseId])) return [];
+  return bucket[exerciseId].filter(s => s && typeof s === "object").map(normalizeSetLog);
+}
+function snapshotSetsLog(exerciseId) { return JSON.parse(JSON.stringify(getExerciseSetsLog(exerciseId))); }
+function setExerciseSetsLog(exerciseId, sets) {
+  if (!state.progress || typeof state.progress !== "object" || Array.isArray(state.progress)) state.progress = {};
+  let bucket = state.progress._sets;
+  if (!bucket || typeof bucket !== "object" || Array.isArray(bucket)) bucket = {};
+  const clean = (sets || []).filter(s => s && typeof s === "object").map(normalizeSetLog);
+  if (clean.length) bucket[exerciseId] = clean; else delete bucket[exerciseId];
+  if (Object.keys(bucket).length) state.progress._sets = bucket; else delete state.progress._sets;
+}
+function parseTargetNumber(text) {
+  if (text === undefined || text === null) return "";
+  const m = String(text).replace(",", ".").match(/\d+(?:\.\d+)?/);
+  return m ? m[0] : "";
+}
+function targetForSet(ex, setIndex) {
+  if (Array.isArray(ex.repScheme) && ex.repScheme.length && ex.repScheme[setIndex] !== undefined) {
+    return parseTargetNumber(ex.repScheme[setIndex]);
+  }
+  return parseTargetNumber(ex.reps);
+}
+function exerciseValueUnit(ex) {
+  const r = String(ex && ex.reps || "").toLowerCase();
+  if (r.includes("min")) return "min";
+  if (r.includes("sec") || r.includes("second") || /hold|tenuta|isometr|\d\s*s\b/.test(r)) return "s";
+  return "";
+}
+function formatLoggedValue(value, ex) {
+  const v = String(value === undefined || value === null ? "" : value).trim();
+  if (!v) return "—";
+  if (/[a-z°]/i.test(v)) return v;
+  const unit = exerciseValueUnit(ex);
+  return unit ? v + unit : v;
+}
+function formatSetLogSummary(setLog, ex) {
+  const s = normalizeSetLog(setLog);
+  const parts = [formatLoggedValue(s.reps, ex)];
+  if (s.loadKg) parts.push(s.loadKg + " kg");
+  if (s.assistance) parts.push(/elastic/i.test(s.assistance) ? s.assistance : "elastico " + s.assistance);
+  if (s.rir !== null) parts.push("RIR " + s.rir);
+  if (s.note) parts.push("“" + s.note + "”");
+  return parts.length === 1 ? parts[0] : parts[0] + " (" + parts.slice(1).join(", ") + ")";
+}
+function formatSetsSummary(sets, ex) {
+  return (sets || []).map(s => formatSetLogSummary(s, ex)).join(" · ");
+}
+function buildDefaultSetValues(ex, setIndex, logs) {
+  const prev = logs && logs.length ? normalizeSetLog(logs[logs.length - 1]) : null;
+  return normalizeSetLog({
+    reps: targetForSet(ex, setIndex),
+    loadKg: prev ? prev.loadKg : "",
+    assistance: prev ? prev.assistance : "",
+    rir: prev ? prev.rir : null,
+    note: ""
+  });
+}
+function ensureSetLogsCover(ex, count, logs) {
+  const src = Array.isArray(logs) ? logs : [];
+  const out = [];
+  for (let i = 0; i < count; i++) {
+    out[i] = src[i] && typeof src[i] === "object" ? normalizeSetLog(src[i]) : buildDefaultSetValues(ex, i, out);
+  }
+  return out;
+}
+function exerciseHistoryKey(name) {
+  return String(name || "").trim().toLowerCase().replace(/\s+/g, " ");
+}
+function getExerciseHistory(name) {
+  const key = exerciseHistoryKey(name);
+  if (!key) return null;
+  const rec = state.exerciseHistory[key];
+  return rec && Array.isArray(rec.sets) && rec.sets.length ? rec : null;
+}
+function archiveExerciseLog(ex, sets) {
+  const key = exerciseHistoryKey(ex && ex.name);
+  const clean = (sets || []).filter(s => s && typeof s === "object").map(normalizeSetLog);
+  if (!key || !clean.length) return;
+  state.exerciseHistory[key] = { name: ex.name, date: todayIso(), sets: clean };
+  saveExerciseHistory();
+}
+function archiveAllLoggedSets(plan) {
+  if (!plan) return;
+  let changed = false;
+  plan.phases.forEach(ph => ph.exercises.forEach(ex => {
+    if (ex.type === "circuit") return;
+    const sets = getExerciseSetsLog(ex.id);
+    const key = exerciseHistoryKey(ex.name);
+    if (!sets.length || !key) return;
+    state.exerciseHistory[key] = { name: ex.name, date: todayIso(), sets: sets.map(normalizeSetLog) };
+    changed = true;
+  }));
+  if (changed) saveExerciseHistory();
+}
+function findCurrentWorkoutItem(plan) {
+  if (!plan) return null;
+  for (const phase of plan.phases) {
+    for (const ex of phase.exercises) {
+      if (!isItemDone(ex)) return ex;
+    }
+  }
+  return null;
+}
+function scrollToCurrentExercise() {
+  if (state.currentView !== "workout") return;
+  const target = document.querySelector("#view-workout [data-current='1']");
+  if (!target || !target.scrollIntoView) return;
+  const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "center" });
+}
+function maybeAutoStartRestAfterSet(ex, phase, exIdxInPhase, nowDone) {
+  if (!getAutoRestSetting()) return;
+  if (!nowDone) {
+    if (ex.restSeconds) startRestTimer(ex.restSeconds, "Recupero — " + ex.name);
+  } else {
+    const isLastExInPhase = exIdxInPhase === phase.exercises.length - 1;
+    if (isLastExInPhase) { if (phase.restAfter) startRestTimer(phase.restAfter, "Recupero tra fasi"); }
+    else if (ex.restAfter) startRestTimer(ex.restAfter, "Recupero tra esercizi");
+  }
+}
+function openSetEditor(plan, phase, ex, exIdxInPhase, setIndex, existingLog, isLogged) {
+  if (!isLogged) markSessionStarted(plan);
+  const completedRaw = Number(state.progress[ex.id]) || 0;
+  const doneCount = Math.max(0, Math.min(ex.sets, completedRaw));
+  const currentLogs = snapshotSetsLog(ex.id);
+  let base;
+  if (existingLog) base = normalizeSetLog(existingLog);
+  else {
+    const covered = ensureSetLogsCover(ex, doneCount, currentLogs);
+    base = covered[setIndex] || buildDefaultSetValues(ex, setIndex, covered);
+  }
+
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", (isLogged ? "Modifica serie " : "Serie ") + (setIndex + 1) + (isLogged ? "" : " di " + ex.sets) + " · " + ex.name));
+
+  const valueF = el("div", "field", "<label>Ripetizioni o secondi</label>");
+  const valueI = el("input"); valueI.type = "text"; valueI.setAttribute("inputmode", "decimal"); valueI.value = base.reps; valueI.placeholder = targetForSet(ex, setIndex) || "es. 12";
+  valueF.appendChild(valueI); content.appendChild(valueF);
+
+  const loadF = el("div", "field", "<label>Carico / zavorra (kg)</label>");
+  const loadI = el("input"); loadI.type = "text"; loadI.setAttribute("inputmode", "decimal"); loadI.value = base.loadKg; loadI.placeholder = "es. 10"; loadI.maxLength = 16;
+  loadF.appendChild(loadI); content.appendChild(loadF);
+
+  const assistF = el("div", "field", "<label>Assistenza (elastico)</label>");
+  const assistI = el("input"); assistI.type = "text"; assistI.value = base.assistance; assistI.placeholder = "es. elastico rosso"; assistI.maxLength = 40;
+  assistF.appendChild(assistI); content.appendChild(assistF);
+
+  const rirF = el("div", "field", "<label>RIR (ripetizioni in riserva)</label>");
+  const rirRow = el("div", "rir-row");
+  let selectedRir = base.rir;
+  const rirBtns = [];
+  for (let n = 0; n <= 4; n++) {
+    const b = el("button", "rir-btn", String(n)); b.type = "button";
+    b.classList.toggle("on", selectedRir === n);
+    b.setAttribute("aria-pressed", selectedRir === n ? "true" : "false");
+    b.addEventListener("click", () => {
+      selectedRir = selectedRir === n ? null : n;
+      rirBtns.forEach(x => { const val = parseInt(x.textContent, 10); x.classList.toggle("on", selectedRir === val); x.setAttribute("aria-pressed", selectedRir === val ? "true" : "false"); });
+    });
+    rirBtns.push(b); rirRow.appendChild(b);
+  }
+  rirF.appendChild(rirRow); content.appendChild(rirF);
+
+  const noteF = el("div", "field", "<label>Nota breve (opzionale)</label>");
+  const noteI = el("input"); noteI.type = "text"; noteI.value = base.note; noteI.placeholder = "es. ultima serie dura"; noteI.maxLength = 120;
+  noteF.appendChild(noteI); content.appendChild(noteF);
+
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.addEventListener("click", closeSheet);
+  const saveBtn = el("button", "btn-primary", isLogged ? "Salva modifiche" : "Salva serie");
+  saveBtn.addEventListener("click", () => {
+    const values = normalizeSetLog({ reps: valueI.value, loadKg: loadI.value, assistance: assistI.value, rir: selectedRir, note: noteI.value });
+    const cur = Number(state.progress[ex.id]) || 0;
+    const done = Math.max(0, Math.min(ex.sets, cur));
+    const logsBefore = snapshotSetsLog(ex.id);
+    const baseLogs = ensureSetLogsCover(ex, done, logsBefore);
+    if (isLogged) {
+      pushUndoAction(ex.id, cur, logsBefore);
+      const newLogs = baseLogs.slice();
+      newLogs[setIndex] = values;
+      setExerciseSetsLog(ex.id, newLogs);
+      saveProgress();
+      if (cur >= ex.sets) archiveExerciseLog(ex, newLogs);
+      renderWorkout();
+      closeSheet();
+      toast("Serie aggiornata.");
+      if (cur >= ex.sets) maybeSuggestProgression(plan, ex);
+      return;
+    }
+    if (cur >= ex.sets) { closeSheet(); return; }
+    markSessionStarted(plan);
+    pushUndoAction(ex.id, cur, logsBefore);
+    const newLogs = baseLogs.slice();
+    newLogs[setIndex] = values;
+    state.progress[ex.id] = cur + 1;
+    setExerciseSetsLog(ex.id, newLogs);
+    saveProgress();
+    const nowDone = cur + 1 >= ex.sets;
+    if (nowDone) archiveExerciseLog(ex, newLogs);
+    renderWorkout();
+    closeSheet();
+    maybeRequestNotifyPermission();
+    maybeCelebrate(plan);
+    maybeAutoStartRestAfterSet(ex, phase, exIdxInPhase, nowDone);
+    if (nowDone) maybeSuggestProgression(plan, ex);
+  });
+  actions.appendChild(cancelBtn); actions.appendChild(saveBtn); content.appendChild(actions);
+  openSheet();
+  setTimeout(() => { try { valueI.focus(); valueI.select(); } catch (e) {} }, 60);
+}
+
+function buildCircuitCard(circuit, phase, exIdxInPhase, plan, isCurrent) {
   const p = state.progress[circuit.id] || { completedRounds: 0, currentStepIndex: 0 };
   const steps = circuit.steps || [];
   const fullyDone = steps.length > 0 && p.completedRounds >= circuit.rounds;
-  const card = el("div", "circuit-card" + (fullyDone ? " done" : ""));
+  const card = el("div", "circuit-card" + (fullyDone ? " done" : "") + (isCurrent && !fullyDone ? " current" : ""));
+  if (isCurrent && !fullyDone) card.dataset.current = "1";
 
   const head = el("div", "circuit-head");
   head.innerHTML = `<div class="circuit-title">${escapeHtml(circuit.name || "Circuito")}</div>`;
@@ -452,6 +713,7 @@ function buildCircuitCard(circuit, phase, exIdxInPhase, plan) {
 
     if (fullyDone) { delete state.progress[circuit.id]; saveProgress(); renderWorkout(); maybeCelebrate(plan); return; }
 
+    markSessionStarted(plan);
     p.currentStepIndex += 1;
     let justFinishedRound = false, justFinishedCircuit = false;
     if (p.currentStepIndex >= steps.length) {
@@ -524,13 +786,33 @@ function buildCircuitCard(circuit, phase, exIdxInPhase, plan) {
   return card;
 }
 
+function setFocusMode(on) {
+  state.focusMode = !!on;
+  localStorage.setItem(K_FOCUS_MODE, state.focusMode ? "1" : "0");
+  if (state.currentView === "workout") renderWorkout();
+}
+
 function renderWorkout() {
   const main = $("#view-workout");
   main.innerHTML = "";
+  const focusOn = !!state.focusMode;
   const plan = getCurrentPlan();
   if (!plan) {
+    main.classList.remove("focus-mode");
     main.appendChild(el("div", "empty-state", "<h3>Nessuna scheda selezionata</h3><p>Apri il menu ☰ per crearne una.</p>"));
     return;
+  }
+  main.classList.toggle("focus-mode", focusOn);
+  const currentItem = findCurrentWorkoutItem(plan);
+  if (focusOn) {
+    const focusBar = el("div", "focus-bar");
+    focusBar.appendChild(el("span", "focus-bar-label", "🎯 Modalità focus"));
+    const exitBtn = el("button", "focus-exit-btn", "✕ Esci dal focus");
+    exitBtn.type = "button";
+    exitBtn.setAttribute("aria-label", "Esci dalla modalità focus");
+    exitBtn.addEventListener("click", () => setFocusMode(false));
+    focusBar.appendChild(exitBtn);
+    main.appendChild(focusBar);
   }
 
   const titleBlock = el("div", "plan-title-block");
@@ -540,22 +822,37 @@ function renderWorkout() {
   titleBlock.innerHTML = `<h1>${escapeHtml(plan.title)}</h1><div class="plan-meta">${escapeHtml(plan.group)} · ${doneEx}/${totalEx} esercizi completati${estStr}</div>`;
   const toolbar = el("div", "workout-toolbar");
   const resetBtn = el("button", "plan-reset-btn", "↺ Reset progresso sessione");
+  resetBtn.title = "Azzera il progresso della sessione in corso";
   resetBtn.addEventListener("click", () => {
-    plan.phases.forEach(ph => ph.exercises.forEach(e => delete state.progress[e.id]));
-    saveProgress(); state.celebratedSession = false;
-    clearUndoStacks();
+    archiveAllLoggedSets(plan);
+    clearPlanProgress(plan);
     renderWorkout();
+    toast("Progresso sessione azzerato.");
   });
   toolbar.appendChild(resetBtn);
-  const undoBtn = el("button", "undo-redo-btn", "↩"); undoBtn.title = "Annulla ultima azione";
+  const undoBtn = el("button", "undo-redo-btn", "↩"); undoBtn.title = "Annulla ultima azione"; undoBtn.setAttribute("aria-label", "Annulla ultima azione");
   undoBtn.addEventListener("click", () => { undoLastAction(); renderWorkout(); });
-  const redoBtn = el("button", "undo-redo-btn", "↪"); redoBtn.title = "Ripristina azione annullata";
+  const redoBtn = el("button", "undo-redo-btn", "↪"); redoBtn.title = "Ripristina azione annullata"; redoBtn.setAttribute("aria-label", "Ripristina azione annullata");
   redoBtn.addEventListener("click", () => { redoLastAction(); renderWorkout(); });
   toolbar.appendChild(undoBtn); toolbar.appendChild(redoBtn);
+  if (!focusOn) {
+    const focusBtn = el("button", "focus-toggle-btn", "🎯 Focus allenamento");
+    focusBtn.type = "button";
+    focusBtn.title = "Mostra solo l'esercizio corrente a schermo intero";
+    focusBtn.setAttribute("aria-pressed", "false");
+    focusBtn.addEventListener("click", () => setFocusMode(true));
+    toolbar.appendChild(focusBtn);
+  }
   titleBlock.appendChild(toolbar);
   main.appendChild(titleBlock);
 
+  const reducedItems = [];
   plan.phases.forEach((phase, phIdx) => {
+    const phaseHasCurrent = !focusOn || !!(currentItem && phase.exercises.some(e => e.id === currentItem.id));
+    if (!phaseHasCurrent) {
+      phase.exercises.forEach(e => reducedItems.push(e));
+      return;
+    }
     const phaseEl = el("div", "phase");
     const header = el("div", "phase-header");
     header.appendChild(el("h2", "", escapeHtml(phase.name)));
@@ -563,8 +860,11 @@ function renderWorkout() {
 
     phase.exercises.forEach((ex, exIdxInPhase) => {
       if (ex.type === "circuit") {
-        phaseEl.appendChild(buildCircuitCard(ex, phase, exIdxInPhase, plan));
-        if (ex.restAfter) {
+        if (focusOn && (!currentItem || currentItem.id !== ex.id)) { reducedItems.push(ex); return; }
+        const circuitCard = buildCircuitCard(ex, phase, exIdxInPhase, plan, !!currentItem && currentItem.id === ex.id);
+        if (focusOn) circuitCard.classList.add("focus-current");
+        phaseEl.appendChild(circuitCard);
+        if (!focusOn && ex.restAfter) {
           const div = el("div", "rest-divider");
           div.innerHTML = `<div class="line"></div>`;
           const btn = el("button", "", "⏱ " + fmtRest(ex.restAfter) + " prima del prossimo esercizio");
@@ -576,9 +876,14 @@ function renderWorkout() {
         return;
       }
 
-      const completed = state.progress[ex.id] || 0;
-      const isDone = completed >= ex.sets;
-      const row = el("div", "exercise" + (isDone ? " done" : ""));
+      if (focusOn && (!currentItem || currentItem.id !== ex.id)) { reducedItems.push(ex); return; }
+      const completedRaw = Number(state.progress[ex.id]) || 0;
+      const completed = Math.max(0, Math.min(ex.sets, completedRaw));
+      const isDone = completedRaw >= ex.sets;
+      const isCurrent = !!currentItem && currentItem.id === ex.id && !isDone;
+      const row = el("div", "exercise" + (isDone ? " done" : "") + (isCurrent ? " current" : "") + (focusOn ? " focus-current" : ""));
+      row.dataset.exId = ex.id;
+      if (isCurrent) row.dataset.current = "1";
 
       const info = el("div", "exercise-info");
       let html;
@@ -591,8 +896,67 @@ function renderWorkout() {
         const detail = `${ex.sets} serie × ${escapeHtml(ex.reps)}`;
         html = `<div class="exercise-name">${escapeHtml(ex.name)}</div><div class="exercise-detail">${detail}</div>`;
       }
+      const prog = getExerciseProgression(ex);
+      if (prog) {
+        const curStep = prog.steps[prog.current] || "";
+        const nextStep = prog.steps[prog.current + 1] || "";
+        html += `<div class="exercise-progression"><span class="ep-tag">Variante</span> <strong>${escapeHtml(curStep)}</strong> <span class="ep-count">${prog.current + 1}/${prog.steps.length}</span>${nextStep ? ` <span class="ep-next">→ ${escapeHtml(nextStep)}</span>` : ""}</div>`;
+        if (prog.criterion && prog.criterion.value !== null) html += `<div class="exercise-criterion">Criterio: ${escapeHtml(formatCriterion(prog.criterion, ex))}</div>`;
+      }
       if (ex.note) html += `<div class="exercise-note">${escapeHtml(ex.note)}</div>`;
       info.innerHTML = html;
+
+      const historyRec = getExerciseHistory(ex.name);
+      if (historyRec) {
+        const lastEl = el("div", "last-time");
+        lastEl.innerHTML = `<span class="lt-label">Ultima volta</span> · ${escapeHtml(fmtDate(historyRec.date))}: ${escapeHtml(formatSetsSummary(historyRec.sets, ex))}`;
+        info.appendChild(lastEl);
+      }
+
+      const setsLog = getExerciseSetsLog(ex.id);
+      const strip = el("div", "set-strip");
+      for (let i = 0; i < ex.sets; i++) {
+        const isLogged = i < completed;
+        const isNext = !isLogged && i === completed && !isDone;
+        const logEntry = isLogged && setsLog[i] ? setsLog[i] : null;
+        const chip = el("button", "set-chip" + (isLogged ? " logged" : "") + (isNext ? " next" : "") + (!isLogged && !isNext ? " future" : ""));
+        chip.type = "button";
+        const chipVal = isLogged ? formatLoggedValue(logEntry ? logEntry.reps : targetForSet(ex, i), ex) : formatLoggedValue(targetForSet(ex, i), ex);
+        chip.innerHTML = `<span class="set-num">${i + 1}</span><span class="set-val">${escapeHtml(chipVal)}</span>`;
+        if (isLogged) {
+          chip.setAttribute("aria-label", `Modifica valori serie ${i + 1} di ${ex.name}`);
+          chip.title = "Tocca per modificare i valori";
+          chip.addEventListener("click", () => openSetEditor(plan, phase, ex, exIdxInPhase, i, logEntry, true));
+        } else if (isNext) {
+          chip.setAttribute("aria-label", `Modifica i valori della serie ${i + 1} di ${ex.name}`);
+          chip.title = "Tocca per modificare i valori";
+          chip.addEventListener("click", () => openSetEditor(plan, phase, ex, exIdxInPhase, i, null, false));
+        } else {
+          chip.disabled = true;
+        }
+        strip.appendChild(chip);
+      }
+      info.appendChild(strip);
+
+      if (isTimedHoldExercise(ex)) {
+        const holdSec = holdSecondsForExercise(ex);
+        const prepBtn = el("button", "rest-chip prep-chip", "▶ 3-2-1" + (holdSec ? " · poi " + holdSec + "s" : " · preparati"));
+        prepBtn.type = "button";
+        prepBtn.title = "Preparazione 3-2-1 prima della tenuta";
+        prepBtn.setAttribute("aria-label", `Preparazione 3-2-1 prima della tenuta di ${ex.name}`);
+        prepBtn.addEventListener("click", (e) => { e.stopPropagation(); startPrepCountdown(plan, ex); });
+        info.appendChild(prepBtn);
+      }
+
+      const linkedNotes = getLinkedTechNotes(ex);
+      if (linkedNotes.length) {
+        const notesBtn = el("button", "tech-note-btn", "📝 Note tecniche (" + linkedNotes.length + ")");
+        notesBtn.type = "button";
+        notesBtn.setAttribute("aria-label", `Apri le note tecniche di ${ex.name}`);
+        notesBtn.addEventListener("click", (e) => { e.stopPropagation(); openExerciseTechNotes(ex, linkedNotes); });
+        info.appendChild(notesBtn);
+      }
+
       if (ex.restSeconds) {
         const chip = el("button", "rest-chip", "⏱ " + fmtRest(ex.restSeconds) + " tra le serie");
         chip.addEventListener("click", (e) => { e.stopPropagation(); startRestTimer(ex.restSeconds, "Recupero — " + ex.name); });
@@ -604,32 +968,44 @@ function renderWorkout() {
       row.appendChild(progressEl);
 
       const check = el("button", "exercise-check", isDone ? "✓" : "");
-      check.setAttribute("aria-label", isDone ? `${ex.name}: azzera le serie completate` : `${ex.name}: segna una serie come completata (${completed} di ${ex.sets})`);
+      check.setAttribute("aria-label", isDone ? `${ex.name}: togli l'ultima serie` : `${ex.name}: segna la serie ${completed + 1} come completata`);
       check.addEventListener("click", () => {
-        const cur = state.progress[ex.id] || 0;
-        const newVal = cur >= ex.sets ? 0 : cur + 1;
-        pushUndoAction(ex.id, cur);
-        state.progress[ex.id] = newVal;
-        saveProgress();
-        renderWorkout();
-        maybeCelebrate(plan);
-
-        if (newVal > cur && getAutoRestSetting()) {
-          const nowDone = newVal >= ex.sets;
-          if (!nowDone) {
-            if (ex.restSeconds) startRestTimer(ex.restSeconds, "Recupero — " + ex.name);
-          } else {
-            const isLastExInPhase = exIdxInPhase === phase.exercises.length - 1;
-            if (isLastExInPhase) { if (phase.restAfter) startRestTimer(phase.restAfter, "Recupero tra fasi"); }
-            else if (ex.restAfter) startRestTimer(ex.restAfter, "Recupero tra esercizi");
-          }
+        const cur = Number(state.progress[ex.id]) || 0;
+        const logsBefore = snapshotSetsLog(ex.id);
+        if (cur >= ex.sets) {
+          // Tap on a completed exercise removes only the last set, never the whole exercise.
+          const newVal = Math.max(0, ex.sets - 1);
+          pushUndoAction(ex.id, cur, logsBefore);
+          applyProgressValue(ex.id, newVal);
+          setExerciseSetsLog(ex.id, logsBefore.slice(0, newVal));
+          saveProgress();
+          renderWorkout();
+          return;
         }
+        const doneCount = Math.max(0, Math.min(ex.sets, cur));
+        const baseLogs = ensureSetLogsCover(ex, doneCount, logsBefore);
+        const setIndex = doneCount;
+        const values = buildDefaultSetValues(ex, setIndex, baseLogs);
+        markSessionStarted(plan);
+        pushUndoAction(ex.id, cur, logsBefore);
+        const newLogs = baseLogs.slice();
+        newLogs[setIndex] = values;
+        state.progress[ex.id] = cur + 1;
+        setExerciseSetsLog(ex.id, newLogs);
+        saveProgress();
+        const nowDone = cur + 1 >= ex.sets;
+        if (nowDone) archiveExerciseLog(ex, newLogs);
+        renderWorkout();
+        maybeRequestNotifyPermission();
+        maybeCelebrate(plan);
+        maybeAutoStartRestAfterSet(ex, phase, exIdxInPhase, nowDone);
+        if (nowDone) maybeSuggestProgression(plan, ex);
       });
       row.appendChild(check);
 
       phaseEl.appendChild(row);
 
-      if (ex.restAfter) {
+      if (ex.restAfter && !focusOn) {
         const div = el("div", "rest-divider");
         div.innerHTML = `<div class="line"></div>`;
         const btn = el("button", "", "⏱ " + fmtRest(ex.restAfter) + " prima del prossimo esercizio");
@@ -642,7 +1018,7 @@ function renderWorkout() {
 
     main.appendChild(phaseEl);
 
-    if (phase.restAfter && phIdx < plan.phases.length - 1) {
+    if (!focusOn && phase.restAfter && phIdx < plan.phases.length - 1) {
       const div = el("div", "phase-rest-divider");
       const btn = el("button", "", "⏱ Recupero tra fasi — " + fmtRest(phase.restAfter));
       btn.addEventListener("click", () => startRestTimer(phase.restAfter, "Recupero tra fasi"));
@@ -651,9 +1027,32 @@ function renderWorkout() {
     }
   });
 
+  if (focusOn) {
+    if (!currentItem) main.appendChild(el("div", "focus-done", "Tutti gli esercizi completati. Premi 🏁 Termina allenamento per il riepilogo."));
+    if (reducedItems.length) {
+      const rest = el("div", "focus-rest");
+      rest.appendChild(el("div", "focus-rest-title", "Resto della scheda"));
+      reducedItems.forEach(item => {
+        const done = isItemDone(item);
+        let progTxt;
+        if (item.type === "circuit") {
+          const p = state.progress[item.id] || { completedRounds: 0, currentStepIndex: 0 };
+          progTxt = Math.min(item.rounds, Number(p.completedRounds) || 0) + "/" + item.rounds + " giri";
+        } else {
+          progTxt = Math.max(0, Math.min(item.sets, Number(state.progress[item.id]) || 0)) + "/" + item.sets + " serie";
+        }
+        const line = el("div", "focus-rest-item" + (done ? " done" : ""));
+        line.innerHTML = `<span>${done ? "✓ " : ""}${escapeHtml(item.name || (item.type === "circuit" ? "Circuito" : "Esercizio"))}</span><small>${escapeHtml(progTxt)}</small>`;
+        rest.appendChild(line);
+      });
+      main.appendChild(rest);
+    }
+  }
+
   const finishBtn = el("button", "finish-btn", "🏁 Termina allenamento");
-  finishBtn.addEventListener("click", () => showCelebration());
+  finishBtn.addEventListener("click", () => openFinishWorkout(plan));
   main.appendChild(finishBtn);
+  if (focusOn) requestAnimationFrame(() => { main.scrollTop = 0; });
 }
 
 function maybeCelebrate(plan) {
@@ -661,31 +1060,782 @@ function maybeCelebrate(plan) {
   const doneEx = plan.phases.reduce((s, ph) => s + ph.exercises.filter(e => isItemDone(e)).length, 0);
   if (totalEx > 0 && doneEx === totalEx && !state.celebratedSession) {
     state.celebratedSession = true;
-    showCelebration();
+    toast("Tutti gli esercizi completati! Premi 🏁 Termina allenamento per il riepilogo.", 3800);
   }
 }
 
 /* =========================================================
-   CELEBRATION / CONFETTI
+   SKILL PROGRESSIONS — ordered variants with a pass criterion,
+   double progression on rep/time ranges, and deload hints.
+   Stored on the exercise as:
+   ex.progression = { steps: [...], current: 0, criterion: { sets, value, maxRir } }
+   Nothing is changed in the plan until the user confirms.
    ========================================================= */
-function showCelebration() {
+let progressionPrompted = new Set();
+
+function normalizeProgression(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const steps = Array.isArray(raw.steps)
+    ? raw.steps.map(s => String(s === undefined || s === null ? "" : s).trim().slice(0, 40)).filter(Boolean).slice(0, 12)
+    : [];
+  if (!steps.length) return null;
+  let current = parseInt(raw.current, 10);
+  if (isNaN(current) || current < 0) current = 0;
+  if (current > steps.length - 1) current = steps.length - 1;
+  const rc = raw.criterion && typeof raw.criterion === "object" && !Array.isArray(raw.criterion) ? raw.criterion : {};
+  let sets = parseInt(rc.sets, 10);
+  if (isNaN(sets) || sets < 1) sets = 1;
+  const rawVal = String(rc.value === undefined || rc.value === null ? "" : rc.value).replace(",", ".");
+  let value = rawVal === "" ? NaN : parseFloat(rawVal);
+  if (isNaN(value) || value <= 0) value = null;
+  let maxRir = rc.maxRir;
+  if (maxRir === "" || maxRir === undefined || maxRir === null) maxRir = null;
+  else { maxRir = parseInt(maxRir, 10); if (isNaN(maxRir) || maxRir < 0 || maxRir > 4) maxRir = null; }
+  return { steps, current, criterion: { sets, value, maxRir } };
+}
+function parseProgressionStepsInput(text) {
+  const out = [];
+  String(text || "").split(",").forEach(part => {
+    const s = part.trim().slice(0, 40);
+    if (s && !out.includes(s) && out.length < 12) out.push(s);
+  });
+  return out;
+}
+function formatProgressionNumber(n) {
+  const v = Math.round(Number(n) * 100) / 100;
+  return Number.isInteger(v) ? String(v) : String(v).replace(".", ",");
+}
+function progressionUnitLabel(ex) {
+  const u = exerciseValueUnit(ex);
+  if (u === "s") return "s";
+  if (u === "min") return " min";
+  return " rip.";
+}
+function formatCriterion(c, ex) {
+  if (!c || c.value === null || c.value === undefined) return "";
+  let txt = (Number(c.sets) || 1) + " serie da " + formatProgressionNumber(c.value) + progressionUnitLabel(ex);
+  if (c.maxRir !== null && c.maxRir !== undefined) txt += " · RIR ≤ " + c.maxRir;
+  return txt;
+}
+function getExerciseProgression(ex) { return normalizeProgression(ex && ex.progression); }
+function parseRepRange(text) {
+  const s = String(text === undefined || text === null ? "" : text);
+  const m = s.match(/(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)/);
+  if (!m) return null;
+  const min = parseFloat(m[1].replace(",", ".")), max = parseFloat(m[2].replace(",", "."));
+  if (isNaN(min) || isNaN(max) || max < min) return null;
+  return { min, max };
+}
+function parseSingleTargetNumber(text) {
+  const s = String(text === undefined || text === null ? "" : text);
+  if (/(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)/.test(s)) return null;
+  const m = s.match(/(\d+(?:[.,]\d+)?)/);
+  if (!m) return null;
+  const v = parseFloat(m[1].replace(",", "."));
+  return isNaN(v) || v <= 0 ? null : v;
+}
+function progressionRaiseStep(ex) {
+  const unit = exerciseValueUnit(ex);
+  if (unit === "s") return 10;
+  if (unit === "min") return 1;
+  return 2;
+}
+function progressionLowerStep(ex) {
+  const unit = exerciseValueUnit(ex);
+  if (unit === "s") return 5;
+  if (unit === "min") return 1;
+  return 1;
+}
+function replaceRepsNumber(text, newMin, newMax) {
+  const s = String(text === undefined || text === null ? "" : text);
+  if (newMax === null || newMax === undefined) {
+    return s.replace(/\d+(?:[.,]\d+)?/, formatProgressionNumber(newMin));
+  }
+  return s.replace(/(\d+(?:[.,]\d+)?)\s*[-–]\s*(\d+(?:[.,]\d+)?)/, formatProgressionNumber(newMin) + "-" + formatProgressionNumber(newMax));
+}
+
+function evaluateProgression(ex, logs) {
+  const prog = getExerciseProgression(ex);
+  const isCustom = Array.isArray(ex.repScheme) && ex.repScheme.length > 0;
+  const range = isCustom ? null : parseRepRange(ex.reps);
+  const single = (!isCustom && !range) ? parseSingleTargetNumber(ex.reps) : null;
+  const count = Math.max(1, parseInt(ex.sets, 10) || 1);
+  const setLogs = (logs || []).slice(0, count);
+  const values = setLogs.map(l => parseLoggedNumber(l && l.reps));
+  if (setLogs.length < count || values.some(v => v === null)) return { belowMin: false, suggestion: null };
+  const unit = progressionUnitLabel(ex);
+  const crit = prog && prog.criterion && prog.criterion.value !== null ? prog.criterion : null;
+  const belowMin = !!(range && values.every(v => v < range.min));
+  if (belowMin) return { belowMin: true, suggestion: null };
+  const hasNext = !!(prog && prog.current < prog.steps.length - 1);
+  function advanceSuggestion(title, badge, text, keyPrefix) {
+    const from = prog.steps[prog.current], to = prog.steps[prog.current + 1];
+    return {
+      kind: "advance", key: keyPrefix + ":" + prog.current + ":" + to, title, badge, text,
+      changeLabel: "Variante", before: from, after: to,
+      apply: () => { ex.progression = Object.assign({}, prog, { current: prog.current + 1 }); }
+    };
+  }
+  if (prog && crit) {
+    const qualifying = setLogs.filter((l, i) => values[i] >= crit.value && (crit.maxRir === null || (l.rir !== null && l.rir <= crit.maxRir))).length;
+    if (qualifying < Math.max(1, crit.sets || 1)) return { belowMin: false, suggestion: null };
+    if (hasNext) {
+      return { belowMin: false, suggestion: advanceSuggestion("Criterio raggiunto", "Progressione",
+        "Hai soddisfatto il criterio (" + formatCriterion(crit, ex) + ").", "criterion") };
+    }
+    // Last variant reached: fall through to range progression below, if any.
+  } else if (prog && hasNext && !crit) {
+    // No criterion set: the target itself is the criterion.
+    if (range && values.every(v => v >= range.max)) {
+      return { belowMin: false, suggestion: advanceSuggestion("Range al massimo", "Doppia progressione",
+        "Hai raggiunto il massimo del range (" + formatProgressionNumber(range.max) + unit + ") in tutte le " + count + " serie.", "range") };
+    }
+    if (single !== null && values.every(v => v >= single)) {
+      return { belowMin: false, suggestion: advanceSuggestion("Target raggiunto", "Doppia progressione",
+        "Hai raggiunto il target (" + formatProgressionNumber(single) + unit + ") in tutte le " + count + " serie.", "target") };
+    }
+    return { belowMin: false, suggestion: null };
+  }
+  if (range && values.every(v => v >= range.max)) {
+    const width = range.max > range.min ? range.max - range.min : progressionRaiseStep(ex);
+    const newMin = range.max, newMax = range.max + width;
+    const newReps = replaceRepsNumber(ex.reps, newMin, newMax);
+    if (!newReps || newReps === ex.reps) return { belowMin: false, suggestion: null };
+    return { belowMin: false, suggestion: {
+      kind: "range", key: "range:" + newReps, title: "Range al massimo", badge: "Doppia progressione",
+      text: "Hai raggiunto il massimo del range (" + formatProgressionNumber(range.max) + unit + ") in tutte le " + count + " serie.",
+      changeLabel: "Range", before: String(ex.reps), after: newReps,
+      apply: () => { ex.reps = newReps; }
+    }};
+  }
+  return { belowMin: false, suggestion: null };
+}
+
+function buildDeloadSuggestion(ex) {
+  const prog = getExerciseProgression(ex);
+  if (prog && prog.current > 0) {
+    const from = prog.steps[prog.current], to = prog.steps[prog.current - 1];
+    return {
+      kind: "deload", key: "deload-variant:" + prog.current + ":" + to, title: "Deload suggerito", badge: "2 sessioni sotto il minimo",
+      text: "Sei rimasto sotto il minimo del range per 2 sessioni di fila. Torna alla variante più facile.",
+      changeLabel: "Variante", before: from, after: to,
+      apply: () => { ex.progression = Object.assign({}, prog, { current: prog.current - 1 }); }
+    };
+  }
+  const count = Math.max(1, parseInt(ex.sets, 10) || 1);
+  if (count > 1) {
+    const newSets = count - 1;
+    return {
+      kind: "deload", key: "deload-sets:" + newSets, title: "Deload suggerito", badge: "2 sessioni sotto il minimo",
+      text: "Sei rimasto sotto il minimo del range per 2 sessioni di fila. Prova una serie in meno per recuperare.",
+      changeLabel: "Serie", before: count + " serie", after: newSets + " serie",
+      apply: () => { ex.sets = newSets; }
+    };
+  }
+  const isCustom = Array.isArray(ex.repScheme) && ex.repScheme.length > 0;
+  const range = isCustom ? null : parseRepRange(ex.reps);
+  if (range && range.min > 1) {
+    const step = progressionLowerStep(ex);
+    const newMin = Math.max(1, range.min - step);
+    const newMax = Math.max(newMin + 1, range.max - step);
+    const newReps = replaceRepsNumber(ex.reps, newMin, newMax);
+    if (newReps && newReps !== ex.reps) {
+      return {
+        kind: "deload", key: "deload-range:" + newReps, title: "Deload suggerito", badge: "2 sessioni sotto il minimo",
+        text: "Sei rimasto sotto il minimo del range per 2 sessioni di fila. Abbassa il range per ripartire da un carico gestibile.",
+        changeLabel: "Range", before: String(ex.reps), after: newReps,
+        apply: () => { ex.reps = newReps; }
+      };
+    }
+  }
+  return null;
+}
+
+function openProgressionSuggestion(plan, ex, sg) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", sg.title));
+  const card = el("div", "prog-suggest");
+  card.innerHTML = `<div class="prog-suggest-ex">${escapeHtml(ex.name || "Esercizio")}</div>
+    <div class="prog-suggest-text">${escapeHtml(sg.text)}</div>
+    <div class="prog-suggest-change"><span class="prog-suggest-label">${escapeHtml(sg.changeLabel || "Modifica")}</span>
+    <div class="prog-change-row"><span class="prog-before">${escapeHtml(String(sg.before))}</span><span class="prog-arrow">→</span><span class="prog-after">${escapeHtml(String(sg.after))}</span></div></div>
+    <div class="gen-hint">Nessuna modifica viene applicata alla scheda finché non confermi.</div>`;
+  content.appendChild(card);
+  const actions = el("div", "sheet-actions");
+  const rejectBtn = el("button", "btn-secondary", "Non ora");
+  rejectBtn.addEventListener("click", () => {
+    if (sg.kind === "deload") { ex.belowMinStreak = 0; delete ex.belowMinAt; delete ex.belowMinBase; savePlans(); }
+    closeSheet();
+    toast("Nessuna modifica.");
+  });
+  const applyBtn = el("button", "btn-primary", "Applica");
+  applyBtn.addEventListener("click", () => {
+    sg.apply();
+    if (sg.kind === "deload") { ex.belowMinStreak = 0; delete ex.belowMinAt; delete ex.belowMinBase; }
+    savePlans();
+    closeSheet();
+    renderWorkout();
+    toast(sg.kind === "deload" ? "Deload applicato." : "Progressione aggiornata.");
+  });
+  actions.appendChild(rejectBtn); actions.appendChild(applyBtn); content.appendChild(actions);
+  openSheet();
+}
+
+function maybeSuggestProgression(plan, ex) {
+  if (!plan || !ex || ex.type === "circuit") return;
+  const count = Math.max(0, parseInt(ex.sets, 10) || 0);
+  const cur = Number(state.progress[ex.id]) || 0;
+  if (!count || cur < count) return;
+  const logs = ensureSetLogsCover(ex, count, getExerciseSetsLog(ex.id));
+  const result = evaluateProgression(ex, logs);
+  let changed = false;
+  let suggestion = result.suggestion;
+  // Count at most one session result per session, based on the latest values:
+  // quick-tapping the sets and then editing them must not count twice or reset
+  // the streak while the session is still in progress.
+  const sessionTag = String(getSessionStart(plan.id) || Date.now());
+  const sameSession = ex.belowMinAt === sessionTag;
+  const baseStreak = sameSession ? (parseInt(ex.belowMinBase, 10) || 0) : (parseInt(ex.belowMinStreak, 10) || 0);
+  if (!sameSession) { ex.belowMinAt = sessionTag; ex.belowMinBase = baseStreak; changed = true; }
+  const streak = baseStreak + (result.belowMin ? 1 : 0);
+  if ((parseInt(ex.belowMinStreak, 10) || 0) !== streak) { ex.belowMinStreak = streak; changed = true; }
+  if (result.belowMin) {
+    if (streak < 2) { if (changed) savePlans(); return; }
+    suggestion = buildDeloadSuggestion(ex);
+    if (!suggestion) { if (changed) savePlans(); return; }
+  }
+  if (changed) savePlans();
+  if (!suggestion) return;
+  const promptKey = plan.id + "|" + ex.id + "|" + suggestion.key;
+  if (progressionPrompted.has(promptKey)) return;
+  progressionPrompted.add(promptKey);
+  openProgressionSuggestion(plan, ex, suggestion);
+}
+
+/* Technical notes linked to an exercise, readable from the workout card. */
+function getLinkedTechNotes(ex) {
+  const ids = Array.isArray(ex && ex.techNoteIds) ? ex.techNoteIds : [];
+  return ids.map(id => state.techNotes.find(n => n && n.id === id)).filter(Boolean);
+}
+function openExerciseTechNotes(ex, notes) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Note tecniche · " + (ex.name || "Esercizio")));
+  const list = el("div", "ex-notes-list");
+  notes.forEach(n => {
+    const card = el("div", "ex-note-card");
+    card.innerHTML = `<div class="ex-note-title">${escapeHtml(n.title || "Senza titolo")}</div>`
+      + (n.date ? `<div class="ex-note-date">${escapeHtml(fmtDate(n.date))}</div>` : "")
+      + `<div class="ex-note-body">${escapeHtml(n.body || "")}</div>`;
+    list.appendChild(card);
+  });
+  content.appendChild(list);
+  const actions = el("div", "sheet-actions");
+  const closeBtn = el("button", "btn-primary", "Chiudi");
+  closeBtn.addEventListener("click", closeSheet);
+  actions.appendChild(closeBtn); content.appendChild(actions);
+  openSheet();
+}
+
+/* =========================================================
+   WORKOUT SESSIONS — session start, finish + summary, history,
+   automatic calendar mark, and weekly statistics.
+   ========================================================= */
+const PATTERN_OPTIONS = [["push", "Spinta"], ["pull", "Tirata"], ["skill", "Skill"], ["legs", "Gambe"], ["core", "Core"]];
+const PATTERN_LABELS = { push: "Spinta", pull: "Tirata", skill: "Skill", legs: "Gambe", core: "Core" };
+
+/* Screen Wake Lock: keeps the screen on while a workout session is open.
+   If the browser does not support it (or refuses), the app just carries on. */
+let wakeLockSentinel = null;
+async function requestWakeLock() {
+  try {
+    if (!("wakeLock" in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== "function") return;
+    if (document.visibilityState !== "visible") return;
+    if (wakeLockSentinel) return;
+    const sentinel = await navigator.wakeLock.request("screen");
+    wakeLockSentinel = sentinel;
+    if (sentinel && sentinel.addEventListener) sentinel.addEventListener("release", () => { if (wakeLockSentinel === sentinel) wakeLockSentinel = null; });
+  } catch (e) { wakeLockSentinel = null; }
+}
+function releaseWakeLock() {
+  const s = wakeLockSentinel;
+  wakeLockSentinel = null;
+  if (s) { try { const p = s.release(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
+}
+function hasActiveWorkoutSession() {
+  const cp = getCurrentPlan();
+  return !!(cp && getSessionStart(cp.id));
+}
+function syncWakeLock() {
+  if (hasActiveWorkoutSession()) requestWakeLock();
+  else releaseWakeLock();
+}
+
+function getSessionStart(planId) {
+  if (!planId) return null;
+  const v = parseInt(localStorage.getItem(K_SESSION_START_PREFIX + planId) || "", 10);
+  return (!isNaN(v) && v > 0) ? v : null;
+}
+function markSessionStarted(plan) {
+  if (!plan) return;
+  if (!getSessionStart(plan.id)) {
+    localStorage.setItem(K_SESSION_START_PREFIX + plan.id, String(Date.now()));
+    requestWakeLock();
+  }
+}
+function clearSessionStart(planId) {
+  if (planId) localStorage.removeItem(K_SESSION_START_PREFIX + planId);
+  releaseWakeLock();
+}
+function progressHasActivity(plan) {
+  if (!plan) return false;
+  return plan.phases.some(ph => ph.exercises.some(e => {
+    const p = state.progress[e.id];
+    if (e.type === "circuit") return !!p && ((Number(p.completedRounds) || 0) > 0 || (Number(p.currentStepIndex) || 0) > 0);
+    return (Number(p) || 0) > 0;
+  }));
+}
+function clearPlanProgress(plan) {
+  if (!plan) return;
+  plan.phases.forEach(ph => ph.exercises.forEach(e => { delete state.progress[e.id]; }));
+  delete state.progress._sets;
+  saveProgress();
+  clearUndoStacks();
+  clearSessionStart(plan.id);
+  state.celebratedSession = false;
+  progressionPrompted.clear();
+}
+function fmtDuration(sec) {
+  sec = Math.max(0, Math.round(Number(sec) || 0));
+  if (sec < 3600) return fmtClock(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  return h + "h " + String(m).padStart(2, "0") + "m";
+}
+function parseLoggedNumber(v) {
+  const m = String(v === undefined || v === null ? "" : v).replace(",", ".").match(/-?\d+(?:\.\d+)?/);
+  return m ? parseFloat(m[0]) : null;
+}
+function sessionVolume(sets) {
+  let sum = 0, has = false;
+  (sets || []).forEach(s => {
+    const n = parseLoggedNumber(s && s.reps);
+    if (n !== null) { sum += n; has = true; }
+  });
+  return has ? Math.round(sum * 100) / 100 : null;
+}
+function formatVolume(value, ex) {
+  if (value === null || value === undefined || isNaN(Number(value))) return "";
+  const n = Number(value);
+  const num = Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+  const unit = exerciseValueUnit(ex || {});
+  return unit ? num + unit : num + " rip.";
+}
+function buildSessionFromProgress(plan) {
+  const finishedAt = Date.now();
+  const startedAt = getSessionStart(plan.id);
+  const durationSec = startedAt ? Math.max(0, Math.round((finishedAt - startedAt) / 1000)) : 0;
+  const exercises = [];
+  let setsDone = 0, setsTotal = 0, exercisesDone = 0, exercisesTotal = 0, circuitsDone = 0, circuitsTotal = 0;
+  plan.phases.forEach(ph => ph.exercises.forEach(ex => {
+    exercisesTotal++;
+    if (ex.type === "circuit") {
+      circuitsTotal++;
+      const p = state.progress[ex.id] || { completedRounds: 0, currentStepIndex: 0 };
+      const roundsDone = Math.min(ex.rounds, Math.max(0, Number(p.completedRounds) || 0));
+      const done = roundsDone >= ex.rounds;
+      if (done) { exercisesDone++; circuitsDone++; }
+      if (roundsDone > 0 || (Number(p.currentStepIndex) || 0) > 0) {
+        exercises.push({ id: ex.id, type: "circuit", name: ex.name || "Circuito", pattern: "", done, rounds: ex.rounds, roundsDone, reps: "", sets: [], volume: null });
+      }
+      return;
+    }
+    const cur = Math.max(0, Math.min(ex.sets, Number(state.progress[ex.id]) || 0));
+    setsTotal += ex.sets;
+    setsDone += cur;
+    const done = cur >= ex.sets;
+    if (done) exercisesDone++;
+    if (cur > 0) {
+      const logs = ensureSetLogsCover(ex, cur, getExerciseSetsLog(ex.id));
+      exercises.push({
+        id: ex.id, type: "exercise", name: ex.name || "Esercizio", pattern: ex.pattern || "",
+        done, setsTarget: ex.sets, setsDone: cur, reps: ex.reps || "",
+        sets: logs, volume: sessionVolume(logs)
+      });
+    }
+  }));
+  return {
+    id: uid("ses"), date: todayIso(), startedAt: startedAt || null, finishedAt, durationSec,
+    planId: plan.id, planTitle: plan.title || "Scheda", planGroup: plan.group || "",
+    setsDone, setsTotal, exercisesDone, exercisesTotal, circuitsDone, circuitsTotal, exercises
+  };
+}
+function sessionTime(s) { return Number(s && s.finishedAt) || (s && s.date ? new Date(s.date + "T12:00:00").getTime() : 0); }
+function sessionDateLabel(s) { return s && s.finishedAt ? fmtDateTime(s.finishedAt) : fmtDate(s && s.date); }
+function findPreviousSession(planId, excludeId, beforeTime) {
+  let best = null;
+  const limit = beforeTime !== undefined && beforeTime !== null ? beforeTime : Infinity;
+  (state.sessions || []).forEach(s => {
+    if (!s || s.planId !== planId || (excludeId && s.id === excludeId)) return;
+    const t = sessionTime(s);
+    if (t > limit) return;
+    if (!best || t > sessionTime(best)) best = s;
+  });
+  return best;
+}
+function markCalendarForSession(plan, session) {
+  const ds = session.date || todayIso();
+  if (!Array.isArray(state.calendar[ds])) state.calendar[ds] = [];
+  const entries = state.calendar[ds];
+  const existing = entries.find(e => e && e.type === "plan" && e.planId === plan.id);
+  if (existing) {
+    existing.completed = true;
+    if (!existing.id) existing.id = uid("cal");
+  } else {
+    entries.push({ id: uid("cal"), type: "plan", planId: plan.id, label: "", completed: true });
+  }
+  saveCalendar();
+}
+function openFinishWorkout(plan) {
+  if (!plan) return;
+  if (!progressHasActivity(plan)) { toast("Nessuna serie completata: non c'è nulla da salvare."); return; }
+  const totalEx = plan.phases.reduce((s, ph) => s + ph.exercises.length, 0);
+  const doneEx = plan.phases.reduce((s, ph) => s + ph.exercises.filter(e => isItemDone(e)).length, 0);
+  const missing = Math.max(0, totalEx - doneEx);
+  if (missing > 0) { openIncompleteConfirm(plan, missing, totalEx); return; }
+  finalizeWorkout(plan);
+}
+function openIncompleteConfirm(plan, missing, totalEx) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Terminare l'allenamento?"));
+  const msg = missing === 1 ? "Manca 1 esercizio su " + totalEx + "." : "Mancano " + missing + " esercizi su " + totalEx + ".";
+  const warn = el("div", "finish-warning");
+  warn.innerHTML = `<strong>${escapeHtml(msg)}</strong><span>La sessione verrà salvata come incompleta. Il progresso della scheda verrà azzerato.</span>`;
+  content.appendChild(warn);
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", "Continua allenamento");
+  cancelBtn.addEventListener("click", closeSheet);
+  const okBtn = el("button", "btn-primary", "Termina comunque");
+  okBtn.addEventListener("click", () => { closeSheet(); finalizeWorkout(plan); });
+  actions.appendChild(cancelBtn); actions.appendChild(okBtn); content.appendChild(actions);
+  openSheet();
+}
+function finalizeWorkout(plan) {
+  if (!plan) return;
+  const session = buildSessionFromProgress(plan);
+  if (!session.exercises.length) { toast("Nessuna serie completata: non c'è nulla da salvare."); return; }
+  const previous = findPreviousSession(plan.id);
+  state.sessions.push(session);
+  saveSessions();
+  markCalendarForSession(plan, session);
+  archiveAllLoggedSets(plan);
+  clearPlanProgress(plan);
+  renderWorkout();
+  showSessionSummary(session, previous);
+}
+function buildSessionStatsGrid(session) {
+  const grid = el("div", "summary-grid");
+  const add = (label, value, sub) => {
+    const cell = el("div", "summary-stat");
+    cell.innerHTML = `<span class="summary-stat-label">${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong>${sub ? `<span class="summary-stat-sub">${escapeHtml(sub)}</span>` : ""}`;
+    grid.appendChild(cell);
+  };
+  add("Durata", session.startedAt ? fmtDuration(session.durationSec) : "—");
+  add("Serie", (session.setsDone || 0) + "/" + (session.setsTotal || 0));
+  add("Esercizi", (session.exercisesDone || 0) + "/" + (session.exercisesTotal || 0), session.circuitsTotal ? "circuiti " + (session.circuitsDone || 0) + "/" + session.circuitsTotal : "");
+  return grid;
+}
+function sessionExerciseDeltaText(ex, prevSession) {
+  if (!prevSession) return "";
+  const prevEx = (prevSession.exercises || []).find(x => x && x.type !== "circuit" && exerciseHistoryKey(x.name) === exerciseHistoryKey(ex.name));
+  if (!prevEx) return "nuovo rispetto alla volta scorsa";
+  const curVol = ex.volume, prevVol = prevEx.volume;
+  if (curVol !== null && curVol !== undefined && prevVol !== null && prevVol !== undefined) {
+    const diff = Math.round((Number(curVol) - Number(prevVol)) * 100) / 100;
+    if (diff === 0) return "volume uguale alla volta scorsa";
+    return "vs volta scorsa " + (diff > 0 ? "+" : "-") + formatVolume(Math.abs(diff), ex);
+  }
+  const d = (Number(ex.setsDone) || 0) - (Number(prevEx.setsDone) || 0);
+  if (d === 0) return "stesse serie della volta scorsa";
+  return "vs volta scorsa " + (d > 0 ? "+" : "-") + Math.abs(d) + " serie";
+}
+function buildSessionExerciseList(session, prevSession) {
+  const wrap = el("div", "session-ex-list");
+  const list = (session.exercises || []).filter(x => x && (x.type === "circuit" ? (Number(x.roundsDone) || 0) > 0 : (Number(x.setsDone) || 0) > 0));
+  if (!list.length) { wrap.appendChild(el("div", "playlist-empty", "Nessun esercizio registrato.")); return wrap; }
+  list.forEach(ex => {
+    const item = el("div", "session-ex");
+    const head = el("div", "session-ex-head");
+    const name = el("span", "session-ex-name", escapeHtml(ex.name || "Esercizio"));
+    if (ex.type !== "circuit" && ex.pattern && PATTERN_LABELS[ex.pattern]) name.appendChild(el("span", "pattern-badge", escapeHtml(PATTERN_LABELS[ex.pattern])));
+    head.appendChild(name);
+    head.appendChild(el("span", "session-ex-meta", ex.type === "circuit" ? `${ex.roundsDone}/${ex.rounds} giri` : `${ex.setsDone}/${ex.setsTarget} serie`));
+    item.appendChild(head);
+    if (ex.type !== "circuit") {
+      const subParts = [];
+      if (ex.volume !== null && ex.volume !== undefined) subParts.push("Volume " + formatVolume(ex.volume, ex));
+      if (prevSession) { const dt = sessionExerciseDeltaText(ex, prevSession); if (dt) subParts.push(dt); }
+      if (subParts.length) item.appendChild(el("div", "session-ex-sub", escapeHtml(subParts.join(" · "))));
+      const vals = formatSetsSummary(ex.sets || [], ex);
+      if (vals) item.appendChild(el("div", "session-ex-values", escapeHtml(vals)));
+    }
+    wrap.appendChild(item);
+  });
+  wrap.appendChild(el("div", "session-legend", "Il volume somma i valori numerici registrati nelle serie (ripetizioni o secondi)."));
+  return wrap;
+}
+function buildSessionComparison(session, prev) {
+  const box = el("div", "session-compare");
+  box.appendChild(el("div", "session-section-title", "Confronto con la sessione precedente"));
+  if (!prev) {
+    box.appendChild(el("div", "gen-hint", "Nessuna sessione precedente per questa scheda."));
+    return box;
+  }
+  box.appendChild(el("div", "session-compare-date", "Volta scorsa: " + sessionDateLabel(prev) + " · " + (prev.startedAt ? fmtDuration(prev.durationSec) + " · " : "") + (prev.setsDone || 0) + "/" + (prev.setsTotal || 0) + " serie"));
+  const rows = [];
+  if (session.startedAt && prev.startedAt) {
+    const dDur = (Number(session.durationSec) || 0) - (Number(prev.durationSec) || 0);
+    rows.push(["Durata", fmtDuration(session.durationSec), dDur === 0 ? "uguale" : (dDur > 0 ? "+" : "-") + fmtClock(Math.abs(dDur))]);
+  } else {
+    rows.push(["Durata", session.startedAt ? fmtDuration(session.durationSec) : "—", "—"]);
+  }
+  const dSets = (Number(session.setsDone) || 0) - (Number(prev.setsDone) || 0);
+  rows.push(["Serie", (session.setsDone || 0) + "/" + (session.setsTotal || 0), dSets === 0 ? "uguale" : (dSets > 0 ? "+" : "-") + Math.abs(dSets)]);
+  const dEx = (Number(session.exercisesDone) || 0) - (Number(prev.exercisesDone) || 0);
+  rows.push(["Esercizi", (session.exercisesDone || 0) + "/" + (session.exercisesTotal || 0), dEx === 0 ? "uguale" : (dEx > 0 ? "+" : "-") + Math.abs(dEx)]);
+  rows.forEach(r => {
+    const row = el("div", "compare-row");
+    row.innerHTML = `<span>${escapeHtml(r[0])}</span><span>${escapeHtml(r[1])}</span><span class="compare-delta">${escapeHtml(r[2])}</span>`;
+    box.appendChild(row);
+  });
+  return box;
+}
+function showSessionSummary(session, previous) {
+  const full = (session.exercisesTotal || 0) > 0 && (session.exercisesDone || 0) >= session.exercisesTotal;
+  const field = $("#confettiField");
+  field.innerHTML = "";
+  if (full) {
+    const colors = ["#ff4d1c", "#ede7da", "#7fb069", "#d4c9a8", "#e15252"];
+    for (let i = 0; i < 40; i++) {
+      const piece = el("div", "confetti-piece");
+      piece.style.left = Math.random() * 100 + "%";
+      piece.style.background = colors[Math.floor(Math.random() * colors.length)];
+      piece.style.animationDuration = (1.8 + Math.random() * 1.6) + "s";
+      piece.style.animationDelay = (Math.random() * 0.6) + "s";
+      field.appendChild(piece);
+    }
+  }
+  $("#celebrationTitle").textContent = full ? "Allenamento completato" : "Allenamento terminato";
+  $("#summarySub").textContent = (session.planTitle || "Scheda") + " · " + sessionDateLabel(session) + (full ? "" : " · sessione incompleta");
+  const body = $("#summaryBody");
+  body.innerHTML = "";
+  body.appendChild(buildSessionStatsGrid(session));
+  body.appendChild(el("div", "session-section-title", "Volume per esercizio"));
+  body.appendChild(buildSessionExerciseList(session, previous));
+  body.appendChild(buildSessionComparison(session, previous));
   const q = randomQuote();
   $("#celebrationQuote").textContent = `"${q.text}"`;
   $("#celebrationAuthor").textContent = "— " + q.author;
-  const field = $("#confettiField");
-  field.innerHTML = "";
-  const colors = ["#ff4d1c", "#ede7da", "#7fb069", "#d4c9a8", "#e15252"];
-  for (let i = 0; i < 40; i++) {
-    const piece = el("div", "confetti-piece");
-    piece.style.left = Math.random() * 100 + "%";
-    piece.style.background = colors[Math.floor(Math.random() * colors.length)];
-    piece.style.animationDuration = (1.8 + Math.random() * 1.6) + "s";
-    piece.style.animationDelay = (Math.random() * 0.6) + "s";
-    field.appendChild(piece);
-  }
   $("#celebrationOverlay").classList.add("open");
 }
-function hideCelebration() { $("#celebrationOverlay").classList.remove("open"); }
+function hideCelebration() {
+  const overlay = $("#celebrationOverlay");
+  const wasOpen = overlay.classList.contains("open");
+  overlay.classList.remove("open");
+  if (wasOpen) toast("Sessione salvata nello storico.");
+}
+function openSessionDetail(session) {
+  if (!session) return;
+  const prev = findPreviousSession(session.planId, session.id, sessionTime(session));
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", escapeHtml(session.planTitle || "Sessione")));
+  content.appendChild(el("div", "session-detail-date", escapeHtml(sessionDateLabel(session))));
+  content.appendChild(buildSessionStatsGrid(session));
+  content.appendChild(el("div", "session-section-title", "Esercizi e valori"));
+  content.appendChild(buildSessionExerciseList(session, prev));
+  content.appendChild(buildSessionComparison(session, prev));
+  const actions = el("div", "sheet-actions");
+  const closeBtn = el("button", "btn-primary", "Chiudi");
+  closeBtn.addEventListener("click", closeSheet);
+  actions.appendChild(closeBtn); content.appendChild(actions);
+  openSheet();
+}
+function parseIsoDate(iso) {
+  const p = String(iso || "").split("-").map(Number);
+  if (p.length !== 3 || p.some(n => isNaN(n))) return null;
+  return new Date(p[0], p[1] - 1, p[2]);
+}
+function isoFromDate(d) {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+function addDaysIso(iso, days) {
+  const d = parseIsoDate(iso);
+  if (!d) return iso;
+  d.setDate(d.getDate() + days);
+  return isoFromDate(d);
+}
+function weekStartIso(iso) {
+  const d = parseIsoDate(iso);
+  if (!d) return iso;
+  const dow = (d.getDay() + 6) % 7;
+  d.setDate(d.getDate() - dow);
+  return isoFromDate(d);
+}
+function shortDayMonth(iso) {
+  const d = parseIsoDate(iso);
+  return d ? d.toLocaleDateString("it-IT", { day: "numeric", month: "short" }) : "";
+}
+function weekRangeLabel(startIso) {
+  const s = parseIsoDate(startIso), e = parseIsoDate(addDaysIso(startIso, 6));
+  if (!s || !e) return "";
+  const endTxt = e.toLocaleDateString("it-IT", { day: "numeric", month: "short" });
+  if (s.getMonth() === e.getMonth()) return s.getDate() + "–" + endTxt;
+  return shortDayMonth(startIso) + "–" + endTxt;
+}
+function sanitizeSessionExercise(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const type = raw.type === "circuit" ? "circuit" : "exercise";
+  const name = String(raw.name || (type === "circuit" ? "Circuito" : "Esercizio")).slice(0, 120);
+  if (type === "circuit") {
+    const rounds = Math.max(1, parseInt(raw.rounds, 10) || 1);
+    const roundsDone = Math.max(0, Math.min(rounds, parseInt(raw.roundsDone, 10) || 0));
+    return { id: raw.id || "", type: "circuit", name, pattern: "", done: roundsDone >= rounds, rounds, roundsDone, reps: "", sets: [], volume: null };
+  }
+  const sets = Array.isArray(raw.sets) ? raw.sets.filter(s => s && typeof s === "object").map(normalizeSetLog) : [];
+  const setsTarget = Math.max(1, parseInt(raw.setsTarget, 10) || sets.length || 1);
+  const setsDone = Math.max(0, Math.min(setsTarget, parseInt(raw.setsDone, 10) || sets.length || 0));
+  const reps = String(raw.reps || raw.repsTarget || "").slice(0, 40);
+  const pattern = PATTERN_LABELS[raw.pattern] ? raw.pattern : "";
+  const ex = {
+    id: raw.id || "", type: "exercise", name, pattern, done: setsDone >= setsTarget,
+    setsTarget, setsDone, reps, sets: sets.slice(0, setsDone), volume: null
+  };
+  ex.volume = raw.volume !== undefined && raw.volume !== null && !isNaN(Number(raw.volume)) ? Number(raw.volume) : sessionVolume(ex.sets);
+  return ex;
+}
+function sanitizeSessionsList(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  raw.forEach(r => {
+    if (!r || typeof r !== "object" || Array.isArray(r)) return;
+    const exercises = (Array.isArray(r.exercises) ? r.exercises : []).map(sanitizeSessionExercise).filter(Boolean);
+    const rec = {
+      id: r.id ? String(r.id) : "",
+      date: typeof r.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(r.date) ? r.date : todayIso(),
+      startedAt: r.startedAt !== undefined && r.startedAt !== null && !isNaN(Number(r.startedAt)) ? Number(r.startedAt) : null,
+      finishedAt: r.finishedAt !== undefined && r.finishedAt !== null && !isNaN(Number(r.finishedAt)) ? Number(r.finishedAt) : (r.date ? new Date(r.date + "T12:00:00").getTime() : Date.now()),
+      durationSec: Math.max(0, parseInt(r.durationSec, 10) || 0),
+      planId: r.planId ? String(r.planId) : "",
+      planTitle: String(r.planTitle || "Scheda").slice(0, 160),
+      planGroup: String(r.planGroup || "").slice(0, 80),
+      setsDone: Math.max(0, parseInt(r.setsDone, 10) || 0),
+      setsTotal: Math.max(0, parseInt(r.setsTotal, 10) || 0),
+      exercisesDone: Math.max(0, parseInt(r.exercisesDone, 10) || 0),
+      exercisesTotal: Math.max(0, parseInt(r.exercisesTotal, 10) || 0),
+      circuitsDone: Math.max(0, parseInt(r.circuitsDone, 10) || 0),
+      circuitsTotal: Math.max(0, parseInt(r.circuitsTotal, 10) || 0),
+      exercises
+    };
+    if (!rec.exercisesTotal) rec.exercisesTotal = rec.exercises.length;
+    if (!rec.setsTotal) rec.setsTotal = rec.exercises.reduce((a, e) => a + (e.type === "circuit" ? 0 : (e.setsTarget || 0)), 0);
+    if (!rec.setsDone) rec.setsDone = rec.exercises.reduce((a, e) => a + (e.type === "circuit" ? 0 : (e.setsDone || 0)), 0);
+    if (!rec.exercises.length && !rec.setsDone) return;
+    out.push(rec);
+  });
+  return out;
+}
+function renderHistory() {
+  const statsWrap = $("#historyStats");
+  if (!statsWrap) return;
+  const today = todayIso();
+  const sessions = (state.sessions || []).slice().sort((a, b) => sessionTime(b) - sessionTime(a));
+  const cutoff = addDaysIso(today, -27);
+  const recent = sessions.filter(s => s && s.date && s.date >= cutoff && s.date <= today);
+  const currentWeek = weekStartIso(today);
+  const weekStarts = [];
+  for (let i = 3; i >= 0; i--) weekStarts.push(addDaysIso(currentWeek, -7 * i));
+  const weekSets = {};
+  weekStarts.forEach(w => {
+    weekSets[w] = { _none: 0 };
+    PATTERN_OPTIONS.forEach(([k]) => { weekSets[w][k] = 0; });
+  });
+  let unassignedSets = 0;
+  sessions.forEach(s => {
+    if (!s || !s.date) return;
+    const w = weekStartIso(s.date);
+    if (!weekSets[w]) return;
+    (s.exercises || []).forEach(ex => {
+      if (!ex || ex.type === "circuit") return;
+      const n = Number(ex.setsDone) || 0;
+      if (!n) return;
+      if (PATTERN_LABELS[ex.pattern]) weekSets[w][ex.pattern] += n;
+      else { weekSets[w]._none += n; unassignedSets += n; }
+    });
+  });
+  const totalPatternSets = weekStarts.reduce((sum, w) => sum + PATTERN_OPTIONS.reduce((a, [k]) => a + weekSets[w][k], 0), 0);
+  const weekCounts = {};
+  sessions.forEach(s => {
+    if (!s || !s.date) return;
+    const w = weekStartIso(s.date);
+    weekCounts[w] = (weekCounts[w] || 0) + 1;
+  });
+  let streak = 0;
+  let cursor = (weekCounts[currentWeek] || 0) >= 2 ? currentWeek : addDaysIso(currentWeek, -7);
+  while ((weekCounts[cursor] || 0) >= 2) { streak++; cursor = addDaysIso(cursor, -7); }
+
+  statsWrap.innerHTML = "";
+  const addCard = (label, value, sub) => {
+    const c = el("div", "stat-card");
+    c.innerHTML = `<span class="stat-label">${escapeHtml(label)}</span><strong class="stat-value">${escapeHtml(String(value))}</strong>${sub ? `<span class="stat-sub">${escapeHtml(sub)}</span>` : ""}`;
+    statsWrap.appendChild(c);
+  };
+  addCard("Sessioni · ultime 4 settimane", recent.length, sessions.length === 1 ? "1 sessione in totale" : sessions.length + " sessioni in totale");
+  addCard("Serie per pattern · 4 settimane", totalPatternSets);
+  addCard("Streak settimanale", streak, "settimane di fila con almeno 2 sessioni");
+
+  const tableWrap = $("#historyPatternTable");
+  tableWrap.innerHTML = "";
+  const table = el("table", "stats-table");
+  let head = "<thead><tr><th>Pattern</th>";
+  weekStarts.forEach(w => { head += `<th>${escapeHtml(weekRangeLabel(w))}</th>`; });
+  head += "</tr></thead><tbody>";
+  PATTERN_OPTIONS.forEach(([key, label]) => {
+    head += `<tr><td class="pattern-cell">${escapeHtml(label)}</td>`;
+    weekStarts.forEach(w => {
+      const n = weekSets[w][key];
+      head += `<td class="${n ? "" : "zero"}">${n}</td>`;
+    });
+    head += "</tr>";
+  });
+  head += "</tbody>";
+  table.innerHTML = head;
+  tableWrap.appendChild(table);
+  const hint = $("#historyPatternHint");
+  if (!totalPatternSets && !unassignedSets) hint.textContent = "Assegna un pattern (Spinta, Tirata, Skill, Gambe, Core) agli esercizi nell'editor della scheda: qui vedrai le serie completate ogni settimana.";
+  else if (!totalPatternSets && unassignedSets) hint.textContent = "Le serie completate non hanno un pattern: assegnalo agli esercizi nell'editor della scheda (Spinta, Tirata, Skill, Gambe, Core).";
+  else if (unassignedSets) hint.textContent = (unassignedSets === 1 ? "1 serie senza pattern non è conteggiata." : unassignedSets + " serie senza pattern non sono conteggiate.") + " Assegna un pattern nell'editor della scheda.";
+  else hint.textContent = "";
+
+  const list = $("#historyList");
+  list.innerHTML = "";
+  if (!sessions.length) {
+    list.appendChild(el("div", "playlist-empty", "Nessuna sessione salvata. Termina un allenamento per ritrovarla qui."));
+    return;
+  }
+  sessions.forEach(s => {
+    const row = el("button", "history-row");
+    row.type = "button";
+    const parts = [];
+    parts.push(s.startedAt ? fmtDuration(s.durationSec || 0) : "durata —");
+    parts.push((s.setsDone || 0) + "/" + (s.setsTotal || 0) + " serie");
+    parts.push((s.exercisesDone || 0) + "/" + (s.exercisesTotal || 0) + " esercizi");
+    row.innerHTML = `<div class="history-main"><div class="history-title">${escapeHtml(s.planTitle || "Scheda")}</div><div class="history-date">${escapeHtml(sessionDateLabel(s))}</div><div class="history-meta">${escapeHtml(parts.join(" · "))}</div></div><span class="history-chev" aria-hidden="true">›</span>`;
+    row.addEventListener("click", () => openSessionDetail(s));
+    list.appendChild(row);
+  });
+}
 
 /* =========================================================
    TIMER / STOPWATCH — two independent clocks that can run at once.
@@ -727,7 +1877,6 @@ function saveTimerState() {
 function restoreTimerState() {
   const saved = JSON.parse(localStorage.getItem(K_TIMER_STATE) || "null");
   if (!saved) return;
-  let shouldExpand = false;
   if (saved.restTimer) {
     restTimer.baseSeconds = saved.restTimer.baseSeconds || 60;
     restTimer.label = saved.restTimer.label || "";
@@ -736,10 +1885,11 @@ function restoreTimerState() {
       if (rem > 0) {
         restTimer.remaining = rem; restTimer.running = true; restTimer.endAt = saved.restTimer.endAt;
         startClockInterval("timer");
-        widgetMode = "timer"; shouldExpand = true;
+        widgetMode = "timer";
       } else {
         restTimer.remaining = 0; restTimer.running = false; restTimer.endAt = null;
-        setTimeout(() => { playBeep(3); if (navigator.vibrate) navigator.vibrate([200, 100, 200]); }, 400);
+        setTimeout(() => { alertRestFinished(3); }, 400);
+        setTimeout(scrollToCurrentExercise, 600);
       }
     } else {
       restTimer.remaining = saved.restTimer.remaining != null ? saved.restTimer.remaining : restTimer.baseSeconds;
@@ -753,7 +1903,6 @@ function restoreTimerState() {
       startClockInterval("stopwatch");
     }
   }
-  if (shouldExpand) expandTimerWidget();
 }
 
 function clockFor(which) { return which === "timer" ? restTimer : stopwatch; }
@@ -773,9 +1922,9 @@ function restTimerTick() {
     stopClockInterval("timer");
     restTimer.running = false; restTimer.endAt = null;
     saveTimerState();
-    playBeep(3);
-    if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+    alertRestFinished(3);
     notifyRestFinished();
+    scrollToCurrentExercise();
   }
   refreshAllTimerDisplays();
 }
@@ -783,36 +1932,62 @@ function stopwatchTick() {
   const elapsedNow = stopwatchElapsed();
   if (stopwatch.beepIntervalSec > 0) {
     const mark = Math.floor(elapsedNow / stopwatch.beepIntervalSec);
-    if (mark > stopwatch.lastBeepMark) { stopwatch.lastBeepMark = mark; playBeep(1); }
+    if (mark > stopwatch.lastBeepMark) { stopwatch.lastBeepMark = mark; if (getRestSoundSetting()) playBeep(1); }
   }
   refreshAllTimerDisplays();
 }
 
-function playBeep(times) {
-  // Duck the music volume while the beep plays, so it cuts through even
-  // with headphones on and the track playing loud, then restore it.
-  times = times || 3;
-  const a = audioEl();
-  const musicWasPlaying = !a.paused;
-  const originalVolume = a.volume;
-  if (musicWasPlaying) a.volume = Math.min(originalVolume, 0.15);
+/* ---- configurable rest-end alerts (sound and vibration) ---- */
+function getRestSoundSetting() { return localStorage.getItem(K_REST_SOUND) !== "0"; }
+function setRestSoundSetting(on) { localStorage.setItem(K_REST_SOUND, on ? "1" : "0"); }
+function getRestVibrationSetting() { return localStorage.getItem(K_REST_VIBRATION) !== "0"; }
+function setRestVibrationSetting(on) { localStorage.setItem(K_REST_VIBRATION, on ? "1" : "0"); }
+function syncRestAlertTogglesUI() {
+  const s = $("#restSoundToggle"), v = $("#restVibrationToggle");
+  if (s) { s.classList.toggle("on", getRestSoundSetting()); s.setAttribute("aria-checked", getRestSoundSetting() ? "true" : "false"); }
+  if (v) {
+    const vb = "vibrate" in navigator;
+    v.classList.toggle("on", getRestVibrationSetting() && vb);
+    v.setAttribute("aria-checked", getRestVibrationSetting() && vb ? "true" : "false");
+    v.title = vb ? "" : "La vibrazione non è supportata su questo browser.";
+  }
+}
+function vibratePhone(pattern) {
+  if (!getRestVibrationSetting()) return;
+  try { if (navigator.vibrate) navigator.vibrate(pattern || [200, 100, 200]); } catch (e) {}
+}
+function alertRestFinished(times) {
+  if (getRestSoundSetting()) playBeep(times === undefined ? 3 : times);
+  vibratePhone([200, 100, 200]);
+}
 
+let beepCtx = null;
+function getBeepCtx() {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const delays = times === 1 ? [0] : [0, 220, 440];
-    delays.forEach((delay) => {
-      setTimeout(() => {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return null;
+    if (!beepCtx) beepCtx = new Ctx();
+    if (beepCtx.state === "suspended") { try { beepCtx.resume().catch(() => {}); } catch (e) {} }
+    return beepCtx;
+  } catch (e) { return null; }
+}
+function playBeep(times, freq) {
+  times = times || 3;
+  const ctx = getBeepCtx();
+  if (!ctx) return;
+  const delays = times === 1 ? [0] : (times === 2 ? [0, 220] : [0, 220, 440]);
+  delays.forEach((delay) => {
+    setTimeout(() => {
+      try {
         const osc = ctx.createOscillator(); const gain = ctx.createGain();
-        osc.type = "sine"; osc.frequency.value = times === 1 ? 660 : 880; gain.gain.value = 0.3;
+        osc.type = "sine";
+        osc.frequency.value = freq || (times === 1 ? 660 : 880);
+        gain.gain.value = 0.3;
         osc.connect(gain); gain.connect(ctx.destination);
         osc.start(); osc.stop(ctx.currentTime + 0.18);
-      }, delay);
-    });
-  } catch (e) {}
-
-  if (musicWasPlaying) {
-    setTimeout(() => { a.volume = originalVolume; }, times === 1 ? 350 : 750);
-  }
+      } catch (e) {}
+    }, delay);
+  });
 }
 
 function toggleClock(which) {
@@ -861,6 +2036,12 @@ function refreshAllTimerDisplays() {
   const widgetClock = clockFor(widgetMode);
   const widgetVal = widgetMode === "timer" ? restVal : stopwatchVal;
   $("#timerDisplay").textContent = fmtClock(widgetVal);
+  const toggleBtn = $("#timerToggleBtn");
+  if (toggleBtn) {
+    toggleBtn.textContent = "⏱ " + fmtClock(widgetVal);
+    toggleBtn.classList.toggle("running", !!widgetClock.running);
+    toggleBtn.setAttribute("aria-label", "Apri il timer — " + fmtClock(widgetVal) + (widgetClock.running ? " in corso" : ""));
+  }
   $("#timerAdjustRow").style.display = widgetMode === "timer" ? "flex" : "none";
   $("#timerStartBtn").textContent = widgetClock.running ? "Pausa" : "Avvia";
   document.querySelectorAll(".mode-timer-btn").forEach(b => b.classList.toggle("active", widgetMode === "timer"));
@@ -876,9 +2057,9 @@ function refreshAllTimerDisplays() {
 }
 
 function startRestTimer(seconds, label) {
+  getBeepCtx();
   restTimer.baseSeconds = seconds; restTimer.remaining = seconds; restTimer.label = label || "";
   widgetMode = "timer";
-  expandTimerWidget();
   restTimer.running = true;
   restTimer.endAt = Date.now() + seconds * 1000;
   startClockInterval("timer");
@@ -886,111 +2067,302 @@ function startRestTimer(seconds, label) {
   refreshAllTimerDisplays();
 }
 
-/* ---- draggable floating widget ---- */
-const K_TIMER_POS = "mca_timer_widget_pos";
-function clampWidgetPosition() {
-  const w = $("#timerWidget");
-  const rect = w.getBoundingClientRect();
-  // Width is a fixed, known value per state (56 collapsed / 220 expanded).
-  // Reading it from the DOM right after toggling the class can catch the
-  // box mid-transition and return the OLD width, so use the target value
-  // directly instead — that's what was pushing the widget off-screen.
-  const width = w.classList.contains("expanded") ? 220 : 56;
-  const height = rect.height;
-  let left = parseFloat(w.style.left);
-  let top = parseFloat(w.style.top);
-  if (isNaN(left) || isNaN(top)) return;
-  left = Math.min(Math.max(8, left), window.innerWidth - width - 8);
-  top = Math.min(Math.max(8, top), window.innerHeight - height - 8);
-  w.style.left = left + "px"; w.style.top = top + "px";
+/* ---- 3-2-1 prep countdown before holds and vertical holds ---- */
+function isTimedHoldExercise(ex) {
+  if (!ex || ex.type === "circuit") return false;
+  const unit = exerciseValueUnit(ex);
+  if (unit === "s" || unit === "min") return true;
+  // Holds and verticals (handstand work) get the prep even when written in reps.
+  return /vertical|handstand|hold|tenut|static|isometr|plank|lever|flag|\bsit\b/i.test(String(ex.name || ""));
 }
-function restoreWidgetPosition() {
-  const saved = JSON.parse(localStorage.getItem(K_TIMER_POS) || "null");
-  if (!saved) return;
-  const w = $("#timerWidget");
-  w.style.right = "auto"; w.style.bottom = "auto";
-  w.style.left = saved.left + "px"; w.style.top = saved.top + "px";
-  clampWidgetPosition();
+function holdSecondsForExercise(ex) {
+  if (!ex) return null;
+  const range = parseRepRange(ex.reps);
+  const single = range ? null : parseSingleTargetNumber(ex.reps);
+  let val = range ? range.max : single;
+  if (val === null || val === undefined || isNaN(val) || val <= 0) return null;
+  if (exerciseValueUnit(ex) === "min") val = val * 60;
+  return Math.max(1, Math.round(val));
 }
-function wireWidgetDrag() {
-  const w = $("#timerWidget");
-  let dragging = false, moved = false, startX = 0, startY = 0, startLeft = 0, startTop = 0;
+const prepTimer = { running: false, remaining: 0, intervalId: null, planId: null, exId: null, holdSec: 0, label: "" };
+function renderPrepOverlay() {
+  const overlay = $("#prepOverlay");
+  if (!overlay) return;
+  overlay.classList.toggle("open", prepTimer.running);
+  if (!prepTimer.running) return;
+  const countEl = $("#prepCount");
+  if (countEl) countEl.textContent = prepTimer.remaining > 0 ? String(prepTimer.remaining) : "VIA!";
+  const labelEl = $("#prepLabel"); if (labelEl) labelEl.textContent = prepTimer.label;
+  overlay.classList.toggle("go", prepTimer.remaining <= 0);
+}
+function prepCue(isGo) {
+  if (getRestSoundSetting()) playBeep(1, isGo ? 990 : 660);
+  vibratePhone(isGo ? [120] : [50]);
+}
+function stopPrepCountdown() {
+  if (prepTimer.intervalId) { clearInterval(prepTimer.intervalId); prepTimer.intervalId = null; }
+  prepTimer.running = false;
+  renderPrepOverlay();
+}
+function startPrepCountdown(plan, ex) {
+  if (!plan || !ex) return;
+  if (prepTimer.intervalId) clearInterval(prepTimer.intervalId);
+  getBeepCtx();
+  prepTimer.running = true;
+  prepTimer.remaining = 3;
+  prepTimer.planId = plan.id;
+  prepTimer.exId = ex.id;
+  prepTimer.holdSec = holdSecondsForExercise(ex);
+  prepTimer.label = ex.name || "Esercizio";
+  renderPrepOverlay();
+  prepCue(false);
+  prepTimer.intervalId = setInterval(() => {
+    if (!prepTimer.running) return;
+    prepTimer.remaining -= 1;
+    if (prepTimer.remaining > 0) {
+      renderPrepOverlay();
+      prepCue(false);
+      return;
+    }
+    if (prepTimer.remaining === 0) {
+      renderPrepOverlay();
+      prepCue(true);
+      return;
+    }
+    // Countdown done: start the hold timer, or the stopwatch when the exercise has no target.
+    const holdSec = prepTimer.holdSec;
+    const label = prepTimer.label;
+    const exId = prepTimer.exId;
+    clearInterval(prepTimer.intervalId);
+    prepTimer.intervalId = null;
+    prepTimer.running = false;
+    renderPrepOverlay();
+    const planNow = state.plans.find(p => p.id === state.currentPlanId) || null;
+    const exNow = planNow ? planNow.phases.flatMap(ph => ph.exercises).find(e => e.id === exId) : null;
+    if (planNow && exNow) markSessionStarted(planNow);
+    if (holdSec > 0) {
+      startRestTimer(holdSec, "Hold — " + label);
+    } else {
+      if (!stopwatch.running) {
+        stopwatch.running = true; stopwatch.startedAt = Date.now();
+        startClockInterval("stopwatch"); saveTimerState();
+      }
+      widgetMode = "stopwatch";
+      refreshAllTimerDisplays();
+    }
+  }, 1000);
+}
 
-  function onDown(clientX, clientY) {
-    const rect = w.getBoundingClientRect();
-    w.style.right = "auto"; w.style.bottom = "auto";
-    w.style.left = rect.left + "px"; w.style.top = rect.top + "px";
-    dragging = true; moved = false;
-    startX = clientX; startY = clientY; startLeft = rect.left; startTop = rect.top;
-  }
-  function onMove(clientX, clientY) {
-    if (!dragging) return;
-    const dx = clientX - startX, dy = clientY - startY;
-    if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved = true;
-    if (!moved) return;
-    w.style.left = (startLeft + dx) + "px";
-    w.style.top = (startTop + dy) + "px";
-    clampWidgetPosition();
-  }
-  function onUp() {
-    if (!dragging) return;
-    dragging = false;
-    if (moved) {
-      const rect = w.getBoundingClientRect();
-      localStorage.setItem(K_TIMER_POS, JSON.stringify({ left: rect.left, top: rect.top }));
+/* ---- EMOM / Tabata presets ---- */
+function defaultPresetConfig() { return { mode: "emom", emomMinutes: 10, tabataWork: 20, tabataRest: 10, tabataRounds: 8 }; }
+function loadPresetConfig() {
+  const base = defaultPresetConfig();
+  try {
+    const raw = JSON.parse(localStorage.getItem(K_PRESET_CONFIG) || "null");
+    if (raw && typeof raw === "object") {
+      if (raw.mode === "tabata" || raw.mode === "emom") base.mode = raw.mode;
+      ["emomMinutes", "tabataWork", "tabataRest", "tabataRounds"].forEach(k => { const n = parseInt(raw[k], 10); if (!isNaN(n) && n > 0) base[k] = n; });
+    }
+  } catch (e) {}
+  return base;
+}
+const preset = { cfg: loadPresetConfig(), segments: [], index: 0, running: false, endsAt: null, remaining: 0, done: false, intervalId: null };
+function savePresetConfig() { try { localStorage.setItem(K_PRESET_CONFIG, JSON.stringify(preset.cfg)); } catch (e) {} }
+function savePresetState() {
+  try {
+    if (!preset.running && !preset.segments.length && !preset.done) { localStorage.removeItem(K_PRESET_STATE); return; }
+    localStorage.setItem(K_PRESET_STATE, JSON.stringify({
+      cfg: preset.cfg, index: preset.index, running: preset.running, endsAt: preset.endsAt,
+      remaining: preset.remaining, done: preset.done
+    }));
+  } catch (e) {}
+}
+function buildPresetSegments(cfg) {
+  const segs = [];
+  if (cfg.mode === "emom") {
+    const n = Math.max(1, parseInt(cfg.emomMinutes, 10) || 10);
+    for (let i = 0; i < n; i++) segs.push({ type: "work", sec: 60, label: "Minuto " + (i + 1) + "/" + n });
+  } else {
+    const work = Math.max(1, parseInt(cfg.tabataWork, 10) || 20);
+    const rest = Math.max(1, parseInt(cfg.tabataRest, 10) || 10);
+    const rounds = Math.max(1, parseInt(cfg.tabataRounds, 10) || 8);
+    for (let i = 0; i < rounds; i++) {
+      segs.push({ type: "work", sec: work, label: "Lavoro " + (i + 1) + "/" + rounds });
+      if (i < rounds - 1) segs.push({ type: "rest", sec: rest, label: "Recupero " + (i + 1) + "/" + rounds });
     }
   }
-
-  const handles = [$("#timerToggleBtn"), $("#timerDragHandle")];
-  handles.forEach(handle => {
-    handle.addEventListener("pointerdown", (e) => { onDown(e.clientX, e.clientY); handle.setPointerCapture(e.pointerId); });
-    handle.addEventListener("pointermove", (e) => onMove(e.clientX, e.clientY));
-    handle.addEventListener("pointerup", (e) => {
-      const wasMoved = moved;
-      onUp();
-      if (!wasMoved && handle.id === "timerToggleBtn") expandTimerWidget();
-    });
-  });
-  window.addEventListener("resize", clampWidgetPosition);
-  w.addEventListener("transitionend", clampWidgetPosition);
+  return segs;
+}
+function presetStatusText() {
+  const segs = preset.segments;
+  if (!segs.length) {
+    return preset.cfg.mode === "emom"
+      ? "Pronto · " + preset.cfg.emomMinutes + " minuti EMOM"
+      : "Pronto · " + preset.cfg.tabataRounds + " giri · " + preset.cfg.tabataWork + "s lavoro / " + preset.cfg.tabataRest + "s recupero";
+  }
+  if (preset.done) return "Completato!";
+  const seg = segs[Math.min(preset.index, segs.length - 1)];
+  const prefix = preset.cfg.mode === "emom" ? "EMOM" : "Tabata";
+  return prefix + " · " + seg.label + (seg.type === "rest" ? " · recupero" : " · lavoro") + (preset.running ? "" : " · in pausa");
+}
+function refreshPresetUI() {
+  const display = $("#presetDisplay");
+  if (!display) return;
+  const segs = preset.segments;
+  let rem = preset.remaining;
+  let phase = "idle";
+  if (segs.length && !preset.done) {
+    if (preset.running && preset.endsAt) rem = Math.max(0, (preset.endsAt - Date.now()) / 1000);
+    phase = segs[Math.min(preset.index, segs.length - 1)].type;
+  } else if (preset.done) {
+    rem = 0;
+  } else {
+    rem = preset.cfg.mode === "emom" ? preset.cfg.emomMinutes * 60 : (preset.cfg.tabataRounds * preset.cfg.tabataWork + Math.max(0, preset.cfg.tabataRounds - 1) * preset.cfg.tabataRest);
+  }
+  display.textContent = fmtClock(rem);
+  display.classList.toggle("work", phase === "work");
+  display.classList.toggle("rest", phase === "rest");
+  const status = $("#presetStatus"); if (status) status.textContent = presetStatusText();
+  const startBtn = $("#presetStartBtn");
+  if (startBtn) startBtn.textContent = preset.running ? "Pausa" : (preset.segments.length && !preset.done && preset.remaining > 0 ? "Riprendi" : "Avvia");
+  const emomBtn = $("#presetModeEmom"), tabBtn = $("#presetModeTabata");
+  if (emomBtn) emomBtn.classList.toggle("active", preset.cfg.mode === "emom");
+  if (tabBtn) tabBtn.classList.toggle("active", preset.cfg.mode === "tabata");
+  const cfgEmom = $("#presetConfigEmom"), cfgTab = $("#presetConfigTabata");
+  if (cfgEmom) cfgEmom.classList.toggle("hidden", preset.cfg.mode !== "emom");
+  if (cfgTab) cfgTab.classList.toggle("hidden", preset.cfg.mode !== "tabata");
+  const setInput = (id, val) => { const inp = $(id); if (inp && document.activeElement !== inp && inp.value !== String(val)) inp.value = val; };
+  setInput("#emomMinutes", preset.cfg.emomMinutes);
+  setInput("#tabataWork", preset.cfg.tabataWork);
+  setInput("#tabataRest", preset.cfg.tabataRest);
+  setInput("#tabataRounds", preset.cfg.tabataRounds);
+}
+function stopPresetInterval() { if (preset.intervalId) { clearInterval(preset.intervalId); preset.intervalId = null; } }
+function startPresetInterval() { stopPresetInterval(); preset.intervalId = setInterval(presetTick, 250); }
+function presetTick() {
+  if (!preset.running || !preset.endsAt) return;
+  const now = Date.now();
+  let transitioned = false;
+  while (preset.endsAt <= now) {
+    preset.index += 1;
+    if (preset.index >= preset.segments.length) {
+      preset.running = false; preset.done = true; preset.endsAt = null; preset.remaining = 0;
+      stopPresetInterval();
+      alertRestFinished(3);
+      savePresetState();
+      refreshPresetUI();
+      return;
+    }
+    preset.endsAt += preset.segments[preset.index].sec * 1000;
+    transitioned = true;
+  }
+  if (transitioned) {
+    if (getRestSoundSetting()) playBeep(1);
+    vibratePhone([120]);
+    savePresetState();
+  }
+  preset.remaining = Math.max(0, Math.ceil((preset.endsAt - now) / 1000));
+  refreshPresetUI();
+}
+function readPresetInputs() {
+  const em = $("#emomMinutes"), tw = $("#tabataWork"), tr = $("#tabataRest"), tro = $("#tabataRounds");
+  if (em) preset.cfg.emomMinutes = Math.max(1, Math.min(60, parseInt(em.value, 10) || 10));
+  if (tw) preset.cfg.tabataWork = Math.max(5, Math.min(300, parseInt(tw.value, 10) || 20));
+  if (tr) preset.cfg.tabataRest = Math.max(1, Math.min(300, parseInt(tr.value, 10) || 10));
+  if (tro) preset.cfg.tabataRounds = Math.max(1, Math.min(30, parseInt(tro.value, 10) || 8));
+}
+function startOrResumePreset() {
+  getBeepCtx();
+  if (preset.running) {
+    preset.remaining = Math.max(0, (preset.endsAt - Date.now()) / 1000);
+    preset.running = false; preset.endsAt = null; stopPresetInterval();
+    savePresetState(); refreshPresetUI(); return;
+  }
+  if (preset.segments.length && !preset.done && preset.remaining > 0) {
+    preset.running = true;
+    preset.endsAt = Date.now() + preset.remaining * 1000;
+  } else {
+    readPresetInputs();
+    savePresetConfig();
+    preset.segments = buildPresetSegments(preset.cfg);
+    preset.index = 0; preset.done = false;
+    preset.remaining = preset.segments[0].sec;
+    preset.running = true;
+    preset.endsAt = Date.now() + preset.remaining * 1000;
+    if (getRestSoundSetting()) playBeep(1);
+    vibratePhone([80]);
+  }
+  startPresetInterval();
+  savePresetState();
+  refreshPresetUI();
+}
+function resetPreset() {
+  stopPresetInterval();
+  preset.segments = []; preset.index = 0; preset.running = false; preset.endsAt = null; preset.remaining = 0; preset.done = false;
+  readPresetInputs();
+  savePresetConfig();
+  savePresetState();
+  refreshPresetUI();
+}
+function setPresetMode(mode) {
+  if (preset.running) { toast("Metti in pausa il preset prima di cambiare modalità."); return; }
+  preset.cfg.mode = mode === "tabata" ? "tabata" : "emom";
+  resetPreset();
+}
+function restorePresetState() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(K_PRESET_STATE) || "null");
+    if (saved && saved.cfg && typeof saved.cfg === "object") {
+      const cfg = Object.assign(defaultPresetConfig(), saved.cfg);
+      if (cfg.mode === "tabata" || cfg.mode === "emom") preset.cfg = cfg;
+      if (saved.done) {
+        preset.segments = buildPresetSegments(preset.cfg);
+        preset.index = preset.segments.length; preset.done = true; preset.remaining = 0;
+      } else if (saved.running || Number(saved.remaining) > 0) {
+        preset.segments = buildPresetSegments(preset.cfg);
+        preset.index = Math.max(0, Math.min(preset.segments.length - 1, parseInt(saved.index, 10) || 0));
+        preset.done = false;
+        if (saved.running) {
+          preset.running = true;
+          preset.endsAt = Number(saved.endsAt) || 0;
+          const now = Date.now();
+          let guard = 0;
+          while (preset.endsAt <= now && guard < 5000) {
+            guard++;
+            preset.index += 1;
+            if (preset.index >= preset.segments.length) { preset.running = false; preset.done = true; preset.endsAt = null; preset.remaining = 0; break; }
+            preset.endsAt += preset.segments[preset.index].sec * 1000;
+          }
+          if (preset.running) { preset.remaining = Math.max(0, Math.ceil((preset.endsAt - now) / 1000)); startPresetInterval(); }
+          else savePresetState();
+        } else {
+          preset.running = false;
+          preset.remaining = Number(saved.remaining) || preset.segments[preset.index].sec;
+        }
+      }
+    }
+  } catch (e) {}
+  refreshPresetUI();
 }
 
+/* ---- timer widget: docked above the bottom nav (never covers content) ---- */
 function expandTimerWidget() {
   // Every time you re-open the widget, default back to the Timer tab —
   // unless the stopwatch is actively running, in which case that's
-  // clearly what you're using and it stays in view. This prevents
-  // Start/Reset from silently acting on a stopwatch you forgot was
-  // showing after checking it once mid-workout.
+  // clearly what you're using and it stays in view.
   if (!stopwatch.running) widgetMode = "timer";
-  resizeWidgetKeepingAnchor(true);
+  const w = $("#timerWidget");
+  w.classList.remove("collapsed"); w.classList.add("expanded");
   refreshAllTimerDisplays();
 }
-function collapseTimerWidget() { resizeWidgetKeepingAnchor(false); }
-function resizeWidgetKeepingAnchor(expand) {
+function collapseTimerWidget() {
   const w = $("#timerWidget");
-  const hasCustomPos = w.style.left && w.style.left !== "auto";
-  if (hasCustomPos) {
-    // Keep whichever edge (left or right) is closer to its screen edge fixed,
-    // so a widget docked on the right stays docked on the right when it
-    // grows/shrinks, instead of drifting toward the middle of the screen.
-    const beforeRect = w.getBoundingClientRect();
-    const distRight = window.innerWidth - beforeRect.right;
-    const anchorRight = beforeRect.left > distRight;
-    if (expand) { w.classList.remove("collapsed"); w.classList.add("expanded"); }
-    else { w.classList.remove("expanded"); w.classList.add("collapsed"); }
-    if (anchorRight) {
-      const newWidth = expand ? 220 : 56;
-      w.style.left = (beforeRect.right - newWidth) + "px";
-    }
-  } else {
-    if (expand) { w.classList.remove("collapsed"); w.classList.add("expanded"); }
-    else { w.classList.remove("expanded"); w.classList.add("collapsed"); }
-  }
-  clampWidgetPosition();
+  w.classList.remove("expanded"); w.classList.add("collapsed");
 }
 function wireTimer() {
-  restoreWidgetPosition();
-  wireWidgetDrag();
+  try { localStorage.removeItem("mca_timer_widget_pos"); } catch (e) {}
+  const timerToggleBtn = $("#timerToggleBtn");
+  if (timerToggleBtn) timerToggleBtn.addEventListener("click", expandTimerWidget);
   restoreTimerState();
   $("#timerCloseBtn").addEventListener("click", collapseTimerWidget);
   document.querySelectorAll(".mode-timer-btn").forEach(b => b.addEventListener("click", () => { widgetMode = "timer"; refreshAllTimerDisplays(); }));
@@ -1032,188 +2404,34 @@ function wireTimer() {
     toast(stopwatch.beepIntervalSec ? `Avviso ogni ${stopwatch.beepIntervalSec}s attivato.` : "Avviso a intervalli disattivato.");
   });
 
-  // Also catch up immediately whenever the tab/PWA becomes visible again,
-  // rather than waiting for the next 1s tick.
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAllTimerDisplays(); });
+  // 3-2-1 prep countdown cancel
+  const prepCancel = $("#prepCancelBtn");
+  if (prepCancel) prepCancel.addEventListener("click", stopPrepCountdown);
 
-  refreshAllTimerDisplays();
-}
-
-/* =========================================================
-   AUDIO PLAYER — shuffled within category, sequential categories
-   ========================================================= */
-const audioEl = () => $("#audioEl");
-let currentObjectUrl = null;
-
-function playableTracks() { return state.tracks.filter(t => t.hasAudio || t.src); }
-
-/* Best-effort: load just enough of an audio source to read its duration. */
-function probeAudioDuration(url, timeoutMs) {
-  return new Promise((resolve) => {
-    let done = false;
-    const probe = new Audio();
-    const finish = (val) => { if (done) return; done = true; resolve(val); };
-    const timer = setTimeout(() => finish(null), timeoutMs || 4000);
-    probe.addEventListener("loadedmetadata", () => { clearTimeout(timer); finish(isFinite(probe.duration) ? probe.duration : null); });
-    probe.addEventListener("error", () => { clearTimeout(timer); finish(null); });
-    probe.preload = "metadata";
-    probe.src = url;
-  });
-}
-function totalDurationSec(tracks) { return tracks.reduce((sum, t) => sum + (t.durationSec || 0), 0); }
-function fmtDurationOrDash(sec) { return sec ? fmtClock(sec) : "--:--"; }
-
-function categoryOrder() {
-  const cats = state.musicSections.slice();
-  state.tracks.forEach(t => { if (!cats.includes(t.category)) cats.push(t.category); });
-  return cats;
-}
-function shuffle(arr) {
-  const a = arr.slice();
-  for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1));[a[i], a[j]] = [a[j], a[i]]; }
-  return a;
-}
-function buildQueue(startTrackId) {
-  const cats = categoryOrder();
-  let queue = [];
-  cats.forEach(cat => {
-    let group = shuffle(playableTracks().filter(t => t.category === cat));
-    if (startTrackId) {
-      const idx = group.findIndex(t => t.id === startTrackId);
-      if (idx > 0) { const [tr] = group.splice(idx, 1); group.unshift(tr); }
-    }
-    queue = queue.concat(group);
-  });
-  return queue;
-}
-
-async function playTrack(trackId) {
-  const track = state.tracks.find(t => t.id === trackId);
-  if (!track) return;
-  if (!track.hasAudio && !track.src) { toast("Carica un file audio (o indica un percorso) per questa canzone nelle impostazioni."); return; }
-
-  state.playQueue = buildQueue(trackId);
-  state.queueIndex = state.playQueue.findIndex(t => t.id === trackId);
-
-  const a = audioEl();
-  if (track.src) {
-    if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
-    a.src = track.src;
-  } else {
-    const blob = await AudioDB.get(trackId);
-    if (!blob) { toast("File audio non trovato. Ricaricalo nelle impostazioni."); return; }
-    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
-    currentObjectUrl = URL.createObjectURL(blob);
-    a.src = currentObjectUrl;
-  }
-  a.play().catch(() => {});
-  state.currentTrackId = trackId;
-  updatePlayerBar(); updateMediaSession(track); renderPlaylistSheet();
-}
-
-function togglePlayPause() {
-  const a = audioEl();
-  if (!state.currentTrackId) {
-    const first = playableTracks()[0];
-    if (first) playTrack(first.id); else toast("Aggiungi una canzone nelle impostazioni per iniziare.");
-    return;
-  }
-  if (a.paused) a.play().catch(() => {}); else a.pause();
-}
-
-function updatePlayerBar() {
-  const track = state.tracks.find(t => t.id === state.currentTrackId);
-  $("#playerTitle").textContent = track ? track.title : "Nessuna canzone";
-  $("#playerArtist").textContent = track ? track.artist : "—";
-  const a = audioEl();
-  $("#playerPlayPause").textContent = (track && !a.paused) ? "⏸" : "▶";
-}
-function updateMediaSession(track) {
-  if (!("mediaSession" in navigator)) return;
-  navigator.mediaSession.metadata = new MediaMetadata({ title: track.title, artist: track.artist, album: "MyCalisthenicsApp" });
-  navigator.mediaSession.setActionHandler("play", () => audioEl().play());
-  navigator.mediaSession.setActionHandler("pause", () => audioEl().pause());
-  navigator.mediaSession.setActionHandler("previoustrack", () => stepTrack(-1));
-  navigator.mediaSession.setActionHandler("nexttrack", () => stepTrack(1));
-}
-function stepTrack(dir) {
-  if (!state.playQueue.length) { const list = playableTracks(); if (!list.length) return; playTrack(list[0].id); return; }
-  let nextIdx = state.queueIndex + dir;
-  if (nextIdx >= state.playQueue.length) { state.playQueue = buildQueue(null); nextIdx = 0; }
-  if (nextIdx < 0) nextIdx = 0;
-  const next = state.playQueue[nextIdx];
-  if (!next) return;
-  state.queueIndex = nextIdx;
-  playTrackDirect(next.id);
-}
-async function playTrackDirect(trackId) {
-  // like playTrack but keeps the existing queue/index instead of rebuilding it
-  const track = state.tracks.find(t => t.id === trackId);
-  if (!track) return;
-  const a = audioEl();
-  if (track.src) {
-    if (currentObjectUrl) { URL.revokeObjectURL(currentObjectUrl); currentObjectUrl = null; }
-    a.src = track.src;
-  } else {
-    const blob = await AudioDB.get(trackId);
-    if (!blob) return;
-    if (currentObjectUrl) URL.revokeObjectURL(currentObjectUrl);
-    currentObjectUrl = URL.createObjectURL(blob);
-    a.src = currentObjectUrl;
-  }
-  a.play().catch(() => {});
-  state.currentTrackId = trackId;
-  updatePlayerBar(); updateMediaSession(track); renderPlaylistSheet();
-}
-
-function renderPlaylistSheet() {
-  const sheet = $("#playlistSheet");
-  sheet.innerHTML = "";
-  categoryOrder().forEach(cat => {
-    sheet.appendChild(el("div", "playlist-category", cat));
-    const tracksInCat = state.tracks.filter(t => t.category === cat);
-    if (!tracksInCat.length) {
-      sheet.appendChild(el("div", "playlist-empty", "Nessuna canzone in questa sezione."));
-      return;
-    }
-    tracksInCat.forEach(t => {
-      const playable = t.hasAudio || t.src;
-      const row = el("div", "playlist-track" + (t.id === state.currentTrackId ? " playing" : "") + (playable ? "" : " no-audio"));
-      row.innerHTML = `<div class="t-info"><div class="t-title">${escapeHtml(t.title)}</div><div class="t-artist">${escapeHtml(t.artist)}</div></div><div class="t-bpm">${fmtDurationOrDash(t.durationSec)} · ${t.bpm} bpm${playable ? "" : " · no file"}</div>`;
-      row.addEventListener("click", () => playTrack(t.id));
-      sheet.appendChild(row);
+  // EMOM / Tabata preset controls
+  const presetStart = $("#presetStartBtn"), presetReset = $("#presetResetBtn");
+  if (presetStart) presetStart.addEventListener("click", startOrResumePreset);
+  if (presetReset) presetReset.addEventListener("click", resetPreset);
+  const emomMode = $("#presetModeEmom"), tabataMode = $("#presetModeTabata");
+  if (emomMode) emomMode.addEventListener("click", () => setPresetMode("emom"));
+  if (tabataMode) tabataMode.addEventListener("click", () => setPresetMode("tabata"));
+  ["#emomMinutes", "#tabataWork", "#tabataRest", "#tabataRounds"].forEach(id => {
+    const inp = $(id);
+    if (!inp) return;
+    inp.addEventListener("change", () => {
+      if (preset.running) return;
+      readPresetInputs();
+      savePresetConfig();
+      if (!preset.segments.length) refreshPresetUI();
     });
   });
-}
+  restorePresetState();
 
-function wirePlayer() {
-  $("#playerPlayPause").addEventListener("click", togglePlayPause);
-  $("#playerRestart").addEventListener("click", () => {
-    const a = audioEl();
-    if (!state.currentTrackId) return;
-    a.currentTime = 0;
-  });
-  $("#playerNext").addEventListener("click", () => stepTrack(1));
-  $("#playerExpand").addEventListener("click", () => {
-    state.playlistOpen = !state.playlistOpen;
-    $("#playlistSheet").classList.toggle("open", state.playlistOpen);
-    $("#playerExpand").textContent = state.playlistOpen ? "▼" : "▲";
-  });
-  const a = audioEl();
-  a.addEventListener("play", updatePlayerBar);
-  a.addEventListener("pause", updatePlayerBar);
-  a.addEventListener("ended", () => stepTrack(1));
-  a.addEventListener("error", () => {
-    if (state.currentTrackId) toast("Impossibile riprodurre questo brano. Controlla percorso/formato del file (in locale via doppio click alcuni percorsi non funzionano — prova dopo la pubblicazione online).");
-  });
-  a.addEventListener("loadedmetadata", () => {
-    if (!state.currentTrackId || !isFinite(a.duration)) return;
-    const track = state.tracks.find(t => t.id === state.currentTrackId);
-    if (!track || track.durationSec) return;
-    track.durationSec = Math.round(a.duration);
-    saveTracks();
-    renderSettingsTracks(); renderPlaylistSheet();
-  });
+  // Also catch up immediately whenever the tab/PWA becomes visible again,
+  // rather than waiting for the next 1s tick.
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshAllTimerDisplays(); syncWakeLock(); } });
+
+  refreshAllTimerDisplays();
 }
 
 /* =========================================================
@@ -1229,8 +2447,10 @@ function renderSettingsPlans() {
     const groupHeader = el("div", "group-header-row");
     groupHeader.appendChild(el("span", "", escapeHtml(g)));
     const groupReorder = el("div", "reorder-btns");
-    const gUp = el("button", "", "▲"); gUp.addEventListener("click", () => moveGroup(gIdx, -1));
-    const gDown = el("button", "", "▼"); gDown.addEventListener("click", () => moveGroup(gIdx, 1));
+    const gUp = el("button", "", "▲"); gUp.title = "Sposta gruppo su"; gUp.setAttribute("aria-label", "Sposta gruppo " + g + " su");
+    gUp.addEventListener("click", () => moveGroup(gIdx, -1));
+    const gDown = el("button", "", "▼"); gDown.title = "Sposta gruppo giù"; gDown.setAttribute("aria-label", "Sposta gruppo " + g + " giù");
+    gDown.addEventListener("click", () => moveGroup(gIdx, 1));
     groupReorder.appendChild(gUp); groupReorder.appendChild(gDown);
     groupHeader.appendChild(groupReorder);
     list.appendChild(groupHeader);
@@ -1241,14 +2461,17 @@ function renderSettingsPlans() {
       const row = el("div", "card-row");
       row.innerHTML = `<div class="r-info"><div class="r-title">${escapeHtml(p.title)}</div><div class="r-sub">${p.phases.length} fasi · ${totalEx} esercizi</div></div>`;
       const reorder = el("div", "reorder-btns");
-      const up = el("button", "", "▲"); up.addEventListener("click", () => movePlan(globalIdx, -1));
-      const down = el("button", "", "▼"); down.addEventListener("click", () => movePlan(globalIdx, 1));
+      const up = el("button", "", "▲"); up.title = "Sposta scheda su"; up.setAttribute("aria-label", "Sposta scheda " + p.title + " su");
+      up.addEventListener("click", () => movePlan(globalIdx, -1));
+      const down = el("button", "", "▼"); down.title = "Sposta scheda giù"; down.setAttribute("aria-label", "Sposta scheda " + p.title + " giù");
+      down.addEventListener("click", () => movePlan(globalIdx, 1));
       reorder.appendChild(up); reorder.appendChild(down);
       row.appendChild(reorder);
       const actions = el("div", "r-actions");
-      const editBtn = el("button", "icon-mini", "✎"); editBtn.addEventListener("click", () => openPlanForm(p.id));
+      const editBtn = el("button", "icon-mini", "✎"); editBtn.title = "Modifica scheda"; editBtn.setAttribute("aria-label", "Modifica scheda " + p.title);
+      editBtn.addEventListener("click", () => openPlanForm(p.id));
       const dupBtn = el("button", "icon-mini", "⧉");
-      dupBtn.title = "Duplica scheda";
+      dupBtn.title = "Duplica scheda"; dupBtn.setAttribute("aria-label", "Duplica scheda " + p.title);
       dupBtn.addEventListener("click", () => {
         const copy = JSON.parse(JSON.stringify(p));
         copy.id = uid("plan");
@@ -1261,7 +2484,7 @@ function renderSettingsPlans() {
         toast("Scheda duplicata.");
       });
       const archBtn = el("button", "icon-mini", "🗄");
-      archBtn.title = "Sposta in archivio";
+      archBtn.title = "Archivia scheda"; archBtn.setAttribute("aria-label", "Archivia scheda " + p.title);
       archBtn.addEventListener("click", () => {
         p.archived = true;
         savePlans();
@@ -1275,6 +2498,7 @@ function renderSettingsPlans() {
         toast("Scheda spostata in archivio.");
       });
       const delBtn = el("button", "icon-mini danger", "🗑");
+      delBtn.title = "Elimina scheda"; delBtn.setAttribute("aria-label", "Elimina scheda " + p.title);
       delBtn.addEventListener("click", () => {
         if (!confirm(`Eliminare la scheda "${p.title}"?`)) return;
         state.plans = state.plans.filter(x => x.id !== p.id);
@@ -1301,7 +2525,7 @@ function renderSettingsArchive() {
     row.innerHTML = `<div class="r-info"><div class="r-title">${escapeHtml(p.title)}</div><div class="r-sub">${escapeHtml(p.group)} · ${p.phases.length} fasi · ${totalEx} esercizi</div></div>`;
     const actions = el("div", "r-actions");
     const restoreBtn = el("button", "icon-mini", "↺");
-    restoreBtn.title = "Ripristina";
+    restoreBtn.title = "Ripristina scheda"; restoreBtn.setAttribute("aria-label", "Ripristina scheda " + p.title);
     restoreBtn.addEventListener("click", () => {
       p.archived = false;
       ensureGroupInOrder(p.group);
@@ -1310,6 +2534,7 @@ function renderSettingsArchive() {
       toast("Scheda ripristinata.");
     });
     const delBtn = el("button", "icon-mini danger", "🗑");
+    delBtn.title = "Elimina scheda definitivamente"; delBtn.setAttribute("aria-label", "Elimina scheda " + p.title + " definitivamente");
     delBtn.addEventListener("click", () => {
       if (!confirm(`Eliminare definitivamente "${p.title}"?`)) return;
       state.plans = state.plans.filter(x => x.id !== p.id);
@@ -1381,12 +2606,14 @@ function buildCircuitEditor(circuit, exBlock) {
       stHeader.innerHTML = `<span>Esercizio ${sIdx + 1} del circuito</span>`;
       const stActions = el("div", "subblock-header-actions");
       const stReorder = el("div", "reorder-btns");
-      const stUp = el("button", "", "▲"); stUp.addEventListener("click", () => {
+      const stUp = el("button", "", "▲"); stUp.title = "Sposta esercizio su"; stUp.setAttribute("aria-label", "Sposta esercizio del circuito su");
+      stUp.addEventListener("click", () => {
         if (sIdx <= 0) return;
         const [moved] = circuit.steps.splice(sIdx, 1); circuit.steps.splice(sIdx - 1, 0, moved);
         renderSteps();
       });
-      const stDown = el("button", "", "▼"); stDown.addEventListener("click", () => {
+      const stDown = el("button", "", "▼"); stDown.title = "Sposta esercizio giù"; stDown.setAttribute("aria-label", "Sposta esercizio del circuito giù");
+      stDown.addEventListener("click", () => {
         if (sIdx >= circuit.steps.length - 1) return;
         const [moved] = circuit.steps.splice(sIdx, 1); circuit.steps.splice(sIdx + 1, 0, moved);
         renderSteps();
@@ -1474,7 +2701,8 @@ function openPlanForm(planId) {
         exHeader.innerHTML = `<span>${ex.type === "circuit" ? "Circuito" : "Esercizio"} ${eIdx + 1}</span>`;
         const exHeaderActions = el("div", "subblock-header-actions");
         const exReorder = el("div", "reorder-btns");
-        const exUp = el("button", "", "▲"); exUp.addEventListener("click", () => {
+        const exUp = el("button", "", "▲"); exUp.title = "Sposta esercizio su"; exUp.setAttribute("aria-label", "Sposta esercizio " + (eIdx + 1) + " su");
+        exUp.addEventListener("click", () => {
           if (eIdx > 0) {
             const [moved] = phase.exercises.splice(eIdx, 1);
             phase.exercises.splice(eIdx - 1, 0, moved);
@@ -1485,7 +2713,8 @@ function openPlanForm(planId) {
           } else return;
           renderPhases();
         });
-        const exDown = el("button", "", "▼"); exDown.addEventListener("click", () => {
+        const exDown = el("button", "", "▼"); exDown.title = "Sposta esercizio giù"; exDown.setAttribute("aria-label", "Sposta esercizio " + (eIdx + 1) + " giù");
+        exDown.addEventListener("click", () => {
           if (eIdx < phase.exercises.length - 1) {
             const [moved] = phase.exercises.splice(eIdx, 1);
             phase.exercises.splice(eIdx + 1, 0, moved);
@@ -1577,6 +2806,124 @@ function openPlanForm(planId) {
         typeI.addEventListener("change", syncExerciseType);
         syncExerciseType();
 
+        const patternF = el("div", "field", "<label>Pattern (per le statistiche)</label>");
+        const patternI = el("select");
+        [["", "Non assegnato"]].concat(PATTERN_OPTIONS).forEach(([v, l]) => {
+          const o = document.createElement("option"); o.value = v; o.textContent = l;
+          if ((ex.pattern || "") === v) o.selected = true;
+          patternI.appendChild(o);
+        });
+        patternI.addEventListener("change", () => { ex.pattern = patternI.value; });
+        patternF.appendChild(patternI); exBlock.appendChild(patternF);
+
+        const savedProg = normalizeProgression(ex.progression);
+        const defaultCritRange = parseRepRange(ex.reps);
+        const progDefault = savedProg || {
+          steps: [], current: 0,
+          criterion: { sets: Math.max(1, parseInt(ex.sets, 10) || 1), value: defaultCritRange ? defaultCritRange.max : (parseSingleTargetNumber(ex.reps) || null), maxRir: null }
+        };
+        const progBlock = el("div", "subblock");
+        progBlock.style.background = "var(--surface-2)";
+        progBlock.appendChild(el("div", "subblock-header", "<span>PROGRESSIONE SKILL (OPZIONALE)</span>"));
+        const stepsF = el("div", "field", "<label>Varianti in ordine, dalla più facile alla più difficile</label>");
+        const stepsI = el("input"); stepsI.type = "text"; stepsI.value = progDefault.steps.join(", "); stepsI.placeholder = "es. Tuck, Adv. tuck, Straddle, Full";
+        stepsF.appendChild(stepsI); progBlock.appendChild(stepsF);
+        const curF = el("div", "field", "<label>Variante attuale</label>");
+        const curI = el("select"); curF.appendChild(curI); progBlock.appendChild(curF);
+        const critRow = el("div", "field-row");
+        const cSetsF = el("div", "field", "<label>Criterio: serie</label>");
+        const cSetsI = el("input"); cSetsI.type = "number"; cSetsI.min = "1"; cSetsI.value = progDefault.criterion.sets; cSetsF.appendChild(cSetsI); critRow.appendChild(cSetsF);
+        const cValF = el("div", "field", "<label>Criterio: valore per serie</label>");
+        const cValI = el("input"); cValI.type = "number"; cValI.step = "any"; cValI.min = "0"; cValI.value = progDefault.criterion.value !== null ? progDefault.criterion.value : ""; cValI.placeholder = "es. 10";
+        cValF.appendChild(cValI); critRow.appendChild(cValF);
+        progBlock.appendChild(critRow);
+        const cRirF = el("div", "field", "<label>RIR massimo richiesto</label>");
+        const cRirI = el("select");
+        [["", "Non richiesto (serie pulite)"], ["0", "RIR ≤ 0"], ["1", "RIR ≤ 1"], ["2", "RIR ≤ 2"], ["3", "RIR ≤ 3"]].forEach(([v, l]) => {
+          const o = document.createElement("option"); o.value = v; o.textContent = l;
+          if (String(progDefault.criterion.maxRir === null ? "" : progDefault.criterion.maxRir) === v) o.selected = true;
+          cRirI.appendChild(o);
+        });
+        cRirF.appendChild(cRirI); progBlock.appendChild(cRirF);
+        const progHint = el("div", "gen-hint"); progBlock.appendChild(progHint);
+        exBlock.appendChild(progBlock);
+        let currentStepName = savedProg ? savedProg.steps[savedProg.current] : "";
+        function rebuildCurrentOptions(preferIdx) {
+          const steps = parseProgressionStepsInput(stepsI.value);
+          curI.innerHTML = "";
+          if (!steps.length) {
+            const o = document.createElement("option"); o.value = ""; o.textContent = "Nessuna variante"; curI.appendChild(o); curI.disabled = true; return steps;
+          }
+          curI.disabled = false;
+          steps.forEach((s, i) => { const o = document.createElement("option"); o.value = String(i); o.textContent = s; curI.appendChild(o); });
+          let idx = steps.indexOf(currentStepName);
+          if (idx < 0 && typeof preferIdx === "number") idx = Math.max(0, Math.min(steps.length - 1, preferIdx));
+          if (idx < 0) idx = 0;
+          curI.value = String(idx);
+          currentStepName = steps[idx];
+          return steps;
+        }
+        function syncProgressionEditor() {
+          const steps = parseProgressionStepsInput(stepsI.value);
+          const cSets = Math.max(1, parseInt(cSetsI.value, 10) || 1);
+          const rawVal = String(cValI.value).trim().replace(",", ".");
+          const parsedVal = rawVal === "" ? NaN : parseFloat(rawVal);
+          const cVal = isNaN(parsedVal) || parsedVal <= 0 ? null : parsedVal;
+          const maxRir = cRirI.value === "" ? null : parseInt(cRirI.value, 10);
+          if (!steps.length) {
+            ex.progression = null;
+            progHint.textContent = "Aggiungi almeno una variante per attivare il criterio di passaggio. Senza varianti, l'app usa il range dell'esercizio (es. 3-5 rip.) per la doppia progressione.";
+            return;
+          }
+          let idx = steps.indexOf(currentStepName);
+          if (idx < 0) idx = Math.max(0, Math.min(steps.length - 1, parseInt(curI.value, 10) || 0));
+          currentStepName = steps[idx];
+          ex.progression = { steps, current: idx, criterion: { sets: cSets, value: cVal, maxRir: isNaN(maxRir) ? null : maxRir } };
+          progHint.textContent = cVal !== null
+            ? "Criterio di passaggio: " + formatCriterion(ex.progression.criterion, ex) + ". Quando lo soddisfi, l'app propone la variante successiva e la applica solo dopo la tua conferma."
+            : "Imposta un valore per serie (rip. o secondi) per definire il criterio di passaggio, oppure lascia vuoto per usare il range dell'esercizio.";
+        }
+        stepsI.addEventListener("input", () => {
+          if (!curI.disabled && curI.options[curI.selectedIndex]) currentStepName = curI.options[curI.selectedIndex].textContent;
+          rebuildCurrentOptions();
+          syncProgressionEditor();
+        });
+        curI.addEventListener("change", () => {
+          if (curI.options[curI.selectedIndex]) currentStepName = curI.options[curI.selectedIndex].textContent;
+          syncProgressionEditor();
+        });
+        cSetsI.addEventListener("input", syncProgressionEditor);
+        cValI.addEventListener("input", syncProgressionEditor);
+        cRirI.addEventListener("change", syncProgressionEditor);
+        rebuildCurrentOptions(progDefault.current);
+        syncProgressionEditor();
+
+        const tnBlock = el("div", "subblock");
+        tnBlock.style.background = "var(--surface-2)";
+        tnBlock.appendChild(el("div", "subblock-header", "<span>NOTE TECNICHE AGGANCIATE</span>"));
+        if (!state.techNotes.length) {
+          tnBlock.appendChild(el("div", "gen-hint", "Nessuna nota tecnica disponibile. Creane una nella sezione Note tecniche per agganciarla all'esercizio."));
+        } else {
+          const pickedIds = Array.isArray(ex.techNoteIds) ? ex.techNoteIds.slice() : [];
+          const picker = el("div", "tech-note-picker");
+          state.techNotes.forEach(n => {
+            const chip = el("button", "tech-pick-chip" + (pickedIds.includes(n.id) ? " on" : ""), escapeHtml(n.title || "Senza titolo"));
+            chip.type = "button";
+            chip.setAttribute("aria-pressed", pickedIds.includes(n.id) ? "true" : "false");
+            chip.addEventListener("click", () => {
+              const i = pickedIds.indexOf(n.id);
+              if (i >= 0) pickedIds.splice(i, 1); else pickedIds.push(n.id);
+              chip.classList.toggle("on", pickedIds.includes(n.id));
+              chip.setAttribute("aria-pressed", pickedIds.includes(n.id) ? "true" : "false");
+              if (pickedIds.length) ex.techNoteIds = pickedIds.slice(); else delete ex.techNoteIds;
+            });
+            picker.appendChild(chip);
+          });
+          tnBlock.appendChild(picker);
+          tnBlock.appendChild(el("div", "gen-hint", "Tocca i titoli da mostrare durante l'allenamento con il pulsante 📝 Note tecniche sull'esercizio."));
+        }
+        exBlock.appendChild(tnBlock);
+
         const row2 = el("div", "field-row");
         const restF = el("div", "field", "<label>Recupero tra serie (s)</label>");
         const restI = el("input"); restI.type = "number"; restI.min = "0"; restI.value = ex.restSeconds;
@@ -1597,7 +2944,7 @@ function openPlanForm(planId) {
       });
 
       const addExBtn = el("button", "btn-add", "+ Aggiungi esercizio");
-      addExBtn.addEventListener("click", () => { phase.exercises.push({ id: uid("ex"), name: "", sets: 3, reps: "", restSeconds: 60, restAfter: 0, note: "", repScheme: null }); renderPhases(); });
+      addExBtn.addEventListener("click", () => { phase.exercises.push({ id: uid("ex"), name: "", sets: 3, reps: "", restSeconds: 60, restAfter: 0, note: "", repScheme: null, pattern: "" }); renderPhases(); });
       block.appendChild(addExBtn);
 
       const addCircuitBtn = el("button", "btn-add", "+ Aggiungi circuito");
@@ -1642,167 +2989,53 @@ function openPlanForm(planId) {
 }
 
 /* =========================================================
-   SETTINGS — music sections (renamed / added freely)
-   ========================================================= */
-function renderMusicSections() {
-  const list = $("#settingsMusicSectionsList");
-  list.innerHTML = "";
-  state.musicSections.forEach((name, idx) => {
-    const count = state.tracks.filter(t => t.category === name).length;
-    const row = el("div", "card-row");
-    const nameI = el("input"); nameI.type = "text"; nameI.value = name; nameI.style.cssText = "flex:1;min-width:0;background:transparent;border:none;color:var(--chalk);font-family:var(--font-body);font-size:14px;font-weight:600;padding:0;";
-    nameI.addEventListener("change", () => {
-      const newName = nameI.value.trim();
-      if (!newName || newName === name) { nameI.value = name; return; }
-      if (state.musicSections.includes(newName)) { toast("Esiste già una fase con questo nome."); nameI.value = name; return; }
-      state.tracks.forEach(t => { if (t.category === name) t.category = newName; });
-      state.musicSections[idx] = newName;
-      saveMusicSections(); saveTracks();
-      renderMusicSections(); renderSettingsTracks(); renderPlaylistSheet();
-      toast("Fase rinominata.");
-    });
-    row.appendChild(nameI);
-    const sub = el("div", "r-sub", `${count} canzoni`); sub.style.flexShrink = "0"; sub.style.marginRight = "8px";
-    row.appendChild(sub);
-    const reorder = el("div", "reorder-btns");
-    const up = el("button", "", "▲"); up.addEventListener("click", () => moveMusicSection(idx, -1));
-    const down = el("button", "", "▼"); down.addEventListener("click", () => moveMusicSection(idx, 1));
-    reorder.appendChild(up); reorder.appendChild(down);
-    row.appendChild(reorder);
-    const delBtn = el("button", "icon-mini danger", "🗑");
-    delBtn.addEventListener("click", () => {
-      if (count > 0) { toast("Sposta prima le canzoni di questa fase in un'altra sezione."); return; }
-      if (!confirm(`Eliminare la fase "${name}"?`)) return;
-      state.musicSections.splice(idx, 1);
-      saveMusicSections(); renderMusicSections(); renderPlaylistSheet();
-    });
-    row.appendChild(delBtn);
-    list.appendChild(row);
-  });
-}
-function moveMusicSection(idx, dir) {
-  const newIdx = idx + dir;
-  if (newIdx < 0 || newIdx >= state.musicSections.length) return;
-  const [s] = state.musicSections.splice(idx, 1);
-  state.musicSections.splice(newIdx, 0, s);
-  saveMusicSections(); renderMusicSections(); renderPlaylistSheet(); renderSettingsTracks();
-}
-
-/* =========================================================
-   SETTINGS — tracks
-   ========================================================= */
-function renderSettingsTracks() {
-  const list = $("#settingsTracksList");
-  list.innerHTML = "";
-
-  const totalSec = totalDurationSec(state.tracks);
-  const unknownCount = state.tracks.filter(t => !t.durationSec).length;
-  const summary = el("div", "playlist-total");
-  summary.textContent = `${state.tracks.length} canzoni · ${fmtClock(totalSec)} totali` + (unknownCount ? ` (${unknownCount} durata non nota)` : "");
-  list.appendChild(summary);
-
-  categoryOrder().forEach(cat => {
-    const tracksInCat = state.tracks.filter(t => t.category === cat);
-    if (!tracksInCat.length) return;
-    const secInCat = totalDurationSec(tracksInCat);
-    list.appendChild(el("div", "group-header", `${escapeHtml(cat)} · ${tracksInCat.length} · ${fmtClock(secInCat)}`));
-    tracksInCat.forEach(t => {
-      const playable = t.hasAudio || t.src;
-      const row = el("div", "card-row");
-      row.innerHTML = `<div class="r-info"><div class="r-title">${escapeHtml(t.title)}</div><div class="r-sub">${escapeHtml(t.artist)} · ${fmtDurationOrDash(t.durationSec)} · ${t.bpm} bpm ${playable ? "· ✓ audio" : "· nessun file"}</div></div>`;
-      const actions = el("div", "r-actions");
-      const editBtn = el("button", "icon-mini", "✎"); editBtn.addEventListener("click", () => openTrackForm(t.id));
-      const delBtn = el("button", "icon-mini danger", "🗑");
-      delBtn.addEventListener("click", async () => {
-        if (!confirm(`Eliminare "${t.title}"?`)) return;
-        state.tracks = state.tracks.filter(x => x.id !== t.id);
-        saveTracks(); await AudioDB.remove(t.id);
-        if (state.currentTrackId === t.id) state.currentTrackId = null;
-        renderSettingsTracks(); renderPlaylistSheet(); updatePlayerBar();
-      });
-      actions.appendChild(editBtn); actions.appendChild(delBtn);
-      row.appendChild(actions); list.appendChild(row);
-    });
-  });
-}
-
-function openTrackForm(trackId) {
-  const editing = !!trackId;
-  const track = editing ? { ...state.tracks.find(t => t.id === trackId) } : { id: uid("trk"), title: "", artist: "", bpm: 120, category: state.musicSections[0] || "Generale", hasAudio: false, src: "", durationSec: null };
-  let pendingFile = null;
-
-  const content = $("#sheetContent");
-  content.innerHTML = "";
-  content.appendChild(el("h3", "", editing ? "Modifica canzone" : "Nuova canzone"));
-
-  const titleF = el("div", "field", "<label>Titolo</label>");
-  const titleI = el("input"); titleI.type = "text"; titleI.value = track.title; titleF.appendChild(titleI); content.appendChild(titleF);
-
-  const artistF = el("div", "field", "<label>Artista</label>");
-  const artistI = el("input"); artistI.type = "text"; artistI.value = track.artist; artistF.appendChild(artistI); content.appendChild(artistF);
-
-  const row1 = el("div", "field-row");
-  const bpmF = el("div", "field", "<label>BPM</label>");
-  const bpmI = el("input"); bpmI.type = "number"; bpmI.min = "40"; bpmI.value = track.bpm; bpmF.appendChild(bpmI);
-  const catF = el("div", "field", "<label>Fase / categoria</label>");
-  const catI = el("select");
-  state.musicSections.forEach(cat => { const o = document.createElement("option"); o.value = cat; o.textContent = cat; if (track.category === cat) o.selected = true; catI.appendChild(o); });
-  if (track.category && !state.musicSections.includes(track.category)) { const o = document.createElement("option"); o.value = track.category; o.textContent = track.category; o.selected = true; catI.appendChild(o); }
-  catF.appendChild(catI);
-  row1.appendChild(bpmF); row1.appendChild(catF); content.appendChild(row1);
-
-  const fileF = el("div", "field", "<label>Carica file audio (locale su questo dispositivo)</label>");
-  const fileDrop = el("div", "file-drop" + (track.hasAudio ? " has-file" : ""), track.hasAudio ? "File audio già caricato — tocca per sostituirlo" : "Nessun file — tocca per selezionare un audio dal dispositivo");
-  const fileInput = el("input"); fileInput.type = "file"; fileInput.accept = "audio/*"; fileInput.style.display = "none";
-  fileDrop.addEventListener("click", () => fileInput.click());
-  fileInput.addEventListener("change", () => {
-    if (fileInput.files && fileInput.files[0]) {
-      pendingFile = fileInput.files[0];
-      fileDrop.textContent = "Selezionato: " + pendingFile.name;
-      fileDrop.classList.add("has-file");
-    }
-  });
-  fileF.appendChild(fileDrop); fileF.appendChild(fileInput); content.appendChild(fileF);
-
-  const srcF = el("div", "field", "<label>Oppure: percorso file nel progetto (funziona su tutti i dispositivi)</label>");
-  const srcI = el("input"); srcI.type = "text"; srcI.value = track.src || ""; srcI.placeholder = "audio/nomefile.mp3";
-  srcF.appendChild(srcI); content.appendChild(srcF);
-
-  const actions = el("div", "sheet-actions");
-  const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.addEventListener("click", closeSheet);
-  const saveBtn = el("button", "btn-primary", "Salva");
-  saveBtn.addEventListener("click", async () => {
-    const originalSrc = track.src || "";
-    saveBtn.disabled = true; saveBtn.textContent = "Salvataggio...";
-    track.title = titleI.value.trim() || "Senza titolo";
-    track.artist = artistI.value.trim() || "Sconosciuto";
-    track.bpm = parseInt(bpmI.value, 10) || 120;
-    track.category = catI.value.trim() || "Generale";
-    track.src = srcI.value.trim();
-    if (pendingFile) {
-      await AudioDB.put(track.id, pendingFile);
-      track.hasAudio = true;
-      const tmpUrl = URL.createObjectURL(pendingFile);
-      const dur = await probeAudioDuration(tmpUrl, 4000);
-      URL.revokeObjectURL(tmpUrl);
-      if (dur) track.durationSec = Math.round(dur);
-    } else if (track.src && track.src !== originalSrc) {
-      const dur = await probeAudioDuration(track.src, 4000);
-      if (dur) track.durationSec = Math.round(dur);
-    }
-    if (editing) state.tracks[state.tracks.findIndex(t => t.id === trackId)] = track; else state.tracks.push(track);
-    if (!state.musicSections.includes(track.category)) { state.musicSections.push(track.category); saveMusicSections(); }
-    saveTracks();
-    renderSettingsTracks(); renderPlaylistSheet();
-    closeSheet(); toast("Canzone salvata.");
-  });
-  actions.appendChild(cancelBtn); actions.appendChild(saveBtn); content.appendChild(actions);
-  openSheet();
-}
-
-/* =========================================================
    GOALS
    ========================================================= */
+function maxLiftExerciseNames() {
+  const names = [];
+  state.maxLiftOrder.forEach(n => { if (state.maxLifts.some(e => e && e.exercise === n) && !names.includes(n)) names.push(n); });
+  state.maxLifts.forEach(e => { if (e && e.exercise && !names.includes(e.exercise)) names.push(e.exercise); });
+  return names;
+}
+function getLatestMaxLift(name) {
+  if (!name) return null;
+  const list = state.maxLifts.filter(e => e && e.exercise === name);
+  if (!list.length) return null;
+  return list.slice().sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0))[0];
+}
+function getGoalMaxLiftInfo(g) {
+  if (!g || !g.maxLiftExercise) return null;
+  const target = parseFloat(String(g.targetValue === undefined || g.targetValue === null ? "" : g.targetValue).replace(",", "."));
+  if (isNaN(target) || target <= 0) return null;
+  const latest = getLatestMaxLift(g.maxLiftExercise);
+  const current = latest ? Number(latest.value) : null;
+  const baseRaw = parseFloat(String(g.baseValue === undefined || g.baseValue === null ? "" : g.baseValue).replace(",", "."));
+  const base = (!isNaN(baseRaw) && baseRaw >= 0) ? baseRaw : null;
+  let percent = 0;
+  if (current !== null && !isNaN(current)) {
+    if (base !== null && target > base) percent = ((current - base) / (target - base)) * 100;
+    else if (target > 0) percent = (current / target) * 100;
+    percent = Math.max(0, Math.min(100, percent));
+  }
+  return {
+    exercise: g.maxLiftExercise,
+    current: current !== null && !isNaN(current) ? current : null,
+    target, base,
+    percent: Math.round(percent),
+    unit: latest && latest.unit ? String(latest.unit) : ""
+  };
+}
+function goalCountdownInfo(targetDate) {
+  if (!targetDate) return null;
+  const target = parseIsoDate(targetDate);
+  const today = parseIsoDate(todayIso());
+  if (!target || !today) return null;
+  const days = Math.round((target - today) / 86400000);
+  if (days > 0) return { days, text: days === 1 ? "Manca 1 giorno" : "Mancano " + days + " giorni", overdue: false };
+  if (days === 0) return { days: 0, text: "Scade oggi", overdue: false };
+  const abs = Math.abs(days);
+  return { days, text: "Scaduto da " + abs + (abs === 1 ? " giorno" : " giorni"), overdue: true };
+}
 function renderGoals() {
   const q = randomQuote();
   $("#goalsQuoteBanner").innerHTML = `“${escapeHtml(q.text)}”<br><small style="opacity:.7">— ${escapeHtml(q.author)}</small>`;
@@ -1825,6 +3058,22 @@ function renderGoalCard(g, achieved) {
   if (achieved) html += `<span>Raggiunto: ${fmtDate(g.achievedDate)}</span>`;
   else if (g.targetDate) html += `<span>Scadenza: ${fmtDate(g.targetDate)}</span>`;
   html += `</div>`;
+  const link = getGoalMaxLiftInfo(g);
+  if (link) {
+    const unitSuffix = link.unit ? " " + link.unit : "";
+    const curTxt = link.current === null ? "—" : formatProgressionNumber(link.current) + unitSuffix;
+    const targetTxt = formatProgressionNumber(link.target) + unitSuffix;
+    html += `<div class="goal-link">
+      <div class="goal-link-head"><span>🚀 ${escapeHtml(link.exercise)}</span><strong>${link.percent}%</strong></div>
+      <div class="goal-progress" role="progressbar" aria-label="Avanzamento obiettivo" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${link.percent}"><div class="goal-progress-fill" style="width:${link.percent}%"></div></div>
+      <div class="goal-link-vals"><span>Attuale: <strong>${escapeHtml(curTxt)}</strong></span><span>Target: <strong>${escapeHtml(targetTxt)}</strong></span></div>`;
+    if (link.current === null) html += `<div class="goal-link-missing">Nessun massimale registrato per ${escapeHtml(link.exercise)}.</div>`;
+    if (!achieved) {
+      const cd = goalCountdownInfo(g.targetDate);
+      if (cd) html += `<div class="goal-countdown${cd.overdue ? " overdue" : (cd.days === 0 ? " today" : "")}">⏳ ${escapeHtml(cd.text)}</div>`;
+    }
+    html += `</div>`;
+  }
   card.innerHTML = html;
   const actionsRow = el("div", "goal-actions");
   if (!achieved) {
@@ -1841,7 +3090,7 @@ function renderGoalCard(g, achieved) {
 }
 function openGoalForm(goalId) {
   const editing = !!goalId;
-  const goal = editing ? { ...state.goals.find(g => g.id === goalId) } : { id: uid("goal"), title: "", description: "", startDate: todayIso(), targetDate: "", achievedDate: null };
+  const goal = editing ? { ...state.goals.find(g => g.id === goalId) } : { id: uid("goal"), title: "", description: "", startDate: todayIso(), targetDate: "", achievedDate: null, maxLiftExercise: "", targetValue: null, baseValue: null };
 
   const content = $("#sheetContent");
   content.innerHTML = "";
@@ -1862,14 +3111,76 @@ function openGoalForm(goalId) {
   const targetI = el("input"); targetI.type = "date"; targetI.value = goal.targetDate || ""; targetF.appendChild(targetI);
   row1.appendChild(startF); row1.appendChild(targetF); content.appendChild(row1);
 
+  const linkBlock = el("div", "subblock");
+  linkBlock.style.background = "var(--surface-2)";
+  linkBlock.appendChild(el("div", "subblock-header", "<span>COLLEGA A UN MASSIMALE (OPZIONALE)</span>"));
+  const linkExF = el("div", "field", "<label>Esercizio dei massimali</label>");
+  const linkExI = el("select");
+  const noneOpt = document.createElement("option"); noneOpt.value = ""; noneOpt.textContent = "Nessuno"; linkExI.appendChild(noneOpt);
+  maxLiftExerciseNames().forEach(n => {
+    const o = document.createElement("option"); o.value = n; o.textContent = n;
+    if ((goal.maxLiftExercise || "") === n) o.selected = true;
+    linkExI.appendChild(o);
+  });
+  if (goal.maxLiftExercise && !maxLiftExerciseNames().includes(goal.maxLiftExercise)) {
+    const o = document.createElement("option"); o.value = goal.maxLiftExercise; o.textContent = goal.maxLiftExercise + " (nessun massimale registrato)"; o.selected = true;
+    linkExI.appendChild(o);
+  }
+  linkExF.appendChild(linkExI); linkBlock.appendChild(linkExF);
+  const linkRow = el("div", "field-row");
+  const baseF = el("div", "field", "<label>Valore di partenza</label>");
+  const baseI = el("input"); baseI.type = "number"; baseI.step = "any"; baseI.value = goal.baseValue !== undefined && goal.baseValue !== null ? goal.baseValue : ""; baseI.placeholder = "es. 10";
+  baseF.appendChild(baseI);
+  const targetValF = el("div", "field", "<label>Valore target</label>");
+  const targetValI = el("input"); targetValI.type = "number"; targetValI.step = "any"; targetValI.value = goal.targetValue !== undefined && goal.targetValue !== null ? goal.targetValue : ""; targetValI.placeholder = "es. 20";
+  targetValF.appendChild(targetValI);
+  linkRow.appendChild(baseF); linkRow.appendChild(targetValF); linkBlock.appendChild(linkRow);
+  const linkHint = el("div", "gen-hint"); linkBlock.appendChild(linkHint);
+  content.appendChild(linkBlock);
+  let lastLinkEx = goal.maxLiftExercise || "";
+  function syncGoalLinkHint() {
+    const name = linkExI.value;
+    if (!name) { linkHint.textContent = "Scegli un esercizio per mostrare valore attuale, target e percentuale di avanzamento nella card dell'obiettivo."; return; }
+    const latest = getLatestMaxLift(name);
+    if (latest) linkHint.textContent = "Massimale attuale: " + formatProgressionNumber(latest.value) + (latest.unit ? " " + latest.unit : "") + " (" + fmtDate(latest.date) + "). La percentuale va dal valore di partenza al target.";
+    else linkHint.textContent = "Nessun massimale registrato per " + name + ". Registralo nella sezione Massimali.";
+  }
+  linkExI.addEventListener("change", () => {
+    if (linkExI.value && linkExI.value !== lastLinkEx) {
+      const latest = getLatestMaxLift(linkExI.value);
+      if (latest) baseI.value = latest.value;
+      lastLinkEx = linkExI.value;
+    }
+    syncGoalLinkHint();
+  });
+  syncGoalLinkHint();
+
   const actions = el("div", "sheet-actions");
   const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.addEventListener("click", closeSheet);
   const saveBtn = el("button", "btn-primary", "Salva");
   saveBtn.addEventListener("click", () => {
+    const linkedExercise = linkExI.value || "";
+    let linkedTarget = null, linkedBase = null;
+    if (linkedExercise) {
+      const rawT = String(targetValI.value).trim().replace(",", ".");
+      const tv = rawT === "" ? NaN : parseFloat(rawT);
+      if (isNaN(tv) || tv <= 0) { toast("Inserisci un valore target per collegare l'obiettivo al massimale."); return; }
+      linkedTarget = tv;
+      const rawB = String(baseI.value).trim().replace(",", ".");
+      const bv = rawB === "" ? NaN : parseFloat(rawB);
+      if (!isNaN(bv) && bv >= 0) linkedBase = bv;
+    }
     goal.title = titleI.value.trim() || "Obiettivo senza nome";
     goal.description = descI.value.trim();
     goal.startDate = startI.value || todayIso();
     goal.targetDate = targetI.value || "";
+    if (linkedExercise) {
+      goal.maxLiftExercise = linkedExercise;
+      goal.targetValue = linkedTarget;
+      goal.baseValue = linkedBase;
+    } else {
+      delete goal.maxLiftExercise; delete goal.targetValue; delete goal.baseValue;
+    }
     if (editing) state.goals[state.goals.findIndex(g => g.id === goalId)] = goal; else state.goals.push(goal);
     saveGoals(); renderGoals(); closeSheet(); toast("Obiettivo salvato.");
   });
@@ -1886,6 +3197,64 @@ function calEntryLabel(entry) {
   if (entry.type === "plan") { const p = state.plans.find(pl => pl.id === entry.planId); return p ? p.title : "Scheda"; }
   if (entry.type === "custom") return entry.label || "Personalizzato";
   return CAL_TYPE_LABEL[entry.type] || "";
+}
+
+/* ---- week duplication ---- */
+function isoFromDateObj(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function addDaysIso(iso, days) { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + days); return isoFromDateObj(d); }
+function weekStartIso(iso) { const d = new Date(iso + "T00:00:00"); const offset = (d.getDay() + 6) % 7; d.setDate(d.getDate() - offset); return isoFromDateObj(d); }
+function fmtDayMonth(iso) { const d = new Date(iso + "T00:00:00"); return d.toLocaleDateString("it-IT", { day: "2-digit", month: "short" }); }
+const calDupState = { weekStart: weekStartIso(todayIso()) };
+function calDupWeekEntries(startIso) {
+  const out = [];
+  for (let i = 0; i < 7; i++) {
+    const ds = addDaysIso(startIso, i);
+    calendarEntriesFor(state.calendar[ds]).forEach(e => { if (e && typeof e === "object") out.push({ date: ds, entry: e }); });
+  }
+  return out;
+}
+function updateCalDupUI() {
+  const labelEl = $("#calDupLabel"), btn = $("#calDuplicateWeek");
+  if (!labelEl && !btn) return;
+  if (!calDupState.weekStart) calDupState.weekStart = weekStartIso(todayIso());
+  const start = calDupState.weekStart, end = addDaysIso(start, 6);
+  const count = calDupWeekEntries(start).length;
+  if (labelEl) labelEl.textContent = fmtDayMonth(start) + " – " + fmtDayMonth(end);
+  if (btn) {
+    btn.disabled = count === 0;
+    btn.textContent = count ? "⧉ Duplica " + count + (count === 1 ? " allenamento" : " allenamenti") + " sulla settimana successiva" : "Nessun allenamento in questa settimana";
+  }
+}
+function shiftCalDupWeek(dir) {
+  calDupState.weekStart = addDaysIso(calDupState.weekStart || weekStartIso(todayIso()), dir * 7);
+  updateCalDupUI();
+}
+function duplicateSelectedWeek() {
+  const srcStart = calDupState.weekStart || weekStartIso(todayIso());
+  const dstStart = addDaysIso(srcStart, 7);
+  let added = 0, skipped = 0;
+  for (let i = 0; i < 7; i++) {
+    const src = addDaysIso(srcStart, i), dst = addDaysIso(dstStart, i);
+    const srcEntries = calendarEntriesFor(state.calendar[src]);
+    if (!srcEntries.length) continue;
+    const dstEntries = state.calendar[dst] || [];
+    srcEntries.forEach(e => {
+      if (!e || typeof e !== "object") return;
+      const dup = dstEntries.some(x => x.type === e.type && (x.planId || "") === (e.planId || "") && (x.label || "") === (e.label || ""));
+      if (dup) { skipped++; return; }
+      dstEntries.push({ id: uid("cal"), type: e.type, planId: e.planId || "", label: e.label || "", completed: false });
+      added++;
+    });
+    if (dstEntries.length) state.calendar[dst] = dstEntries;
+  }
+  if (added) {
+    saveCalendar();
+    if ($("#calDupLabel")) renderCalendar();
+    toast("Duplicati " + added + (added === 1 ? " allenamento" : " allenamenti") + " sulla settimana successiva" + (skipped ? " (" + skipped + " già presenti)" : "") + ".");
+  } else {
+    toast(skipped ? "Gli allenamenti erano già presenti nella settimana successiva." : "Nessun allenamento da duplicare in questa settimana.");
+  }
+  updateCalDupUI();
 }
 
 function renderCalendar() {
@@ -1943,6 +3312,7 @@ function renderCalendar() {
       upcoming.appendChild(row);
     });
   });
+  updateCalDupUI();
 }
 
 function openGoalDotInfo(dots) {
@@ -1986,8 +3356,10 @@ function openCalendarForm(dateStr) {
       const actions = el("div", "r-actions");
       const doneBtn = el("button", "icon-mini" + (entry.completed ? "" : ""), entry.completed ? "↺" : "✓");
       doneBtn.title = entry.completed ? "Segna come non completato" : "Segna come completato";
+      doneBtn.setAttribute("aria-label", doneBtn.title);
       doneBtn.addEventListener("click", () => { entry.completed = !entry.completed; saveCalendar(); renderEntries(); renderCalendar(); });
       const delBtn = el("button", "icon-mini danger", "🗑");
+      delBtn.title = "Elimina allenamento"; delBtn.setAttribute("aria-label", "Elimina allenamento");
       delBtn.addEventListener("click", () => {
         state.calendar[dateStr] = state.calendar[dateStr].filter(e => e.id !== entry.id);
         if (!state.calendar[dateStr].length) delete state.calendar[dateStr];
@@ -2025,13 +3397,84 @@ function openCalendarForm(dateStr) {
   }
   typeI.addEventListener("change", syncVisibility); syncVisibility();
 
+  // Optional weekly recurrence: off by default, so the simple add stays the same.
+  const recBlock = el("div", "cal-recurrence");
+  const recHead = el("div", "cal-rec-head");
+  recHead.appendChild(el("div", "r-info", '<div class="r-title">Ripeti ogni settimana</div><div class="r-sub">crea lo stesso allenamento nei giorni scelti</div>'));
+  const recToggle = el("button", "toggle-switch", '<span class="knob"></span>');
+  recToggle.type = "button"; recToggle.setAttribute("role", "switch"); recToggle.setAttribute("aria-checked", "false"); recToggle.setAttribute("aria-label", "Ripeti ogni settimana");
+  recHead.appendChild(recToggle); recBlock.appendChild(recHead);
+  const recPanel = el("div", "cal-rec-panel hidden");
+  const chipsWrap = el("div", "cal-rec-days");
+  const startDow = String(new Date(dateStr + "T00:00:00").getDay());
+  const selectedDays = new Set([startDow]);
+  [["1", "Lun"], ["2", "Mar"], ["3", "Mer"], ["4", "Gio"], ["5", "Ven"], ["6", "Sab"], ["0", "Dom"]].forEach(([dnum, lab]) => {
+    const chip = el("button", "day-chip" + (selectedDays.has(dnum) ? " active" : ""), lab);
+    chip.type = "button"; chip.dataset.day = dnum; chip.setAttribute("aria-pressed", selectedDays.has(dnum) ? "true" : "false");
+    chip.addEventListener("click", () => {
+      if (selectedDays.has(dnum)) selectedDays.delete(dnum); else selectedDays.add(dnum);
+      chip.classList.toggle("active", selectedDays.has(dnum));
+      chip.setAttribute("aria-pressed", selectedDays.has(dnum) ? "true" : "false");
+      updateRecHint();
+    });
+    chipsWrap.appendChild(chip);
+  });
+  const recWeeksF = el("div", "field", '<label for="calRecWeeks">Per quante settimane</label>');
+  const recWeeksI = el("input"); recWeeksI.type = "number"; recWeeksI.id = "calRecWeeks"; recWeeksI.min = "1"; recWeeksI.max = "26"; recWeeksI.value = "4";
+  recWeeksF.appendChild(recWeeksI);
+  const recHint = el("div", "gen-hint", "");
+  recPanel.appendChild(chipsWrap); recPanel.appendChild(recWeeksF); recPanel.appendChild(recHint);
+  recBlock.appendChild(recPanel);
+  let recurrenceOn = false;
+  function updateRecHint() {
+    const weeks = Math.max(1, Math.min(26, parseInt(recWeeksI.value, 10) || 1));
+    recHint.textContent = selectedDays.size
+      ? "Verrà aggiunto nei giorni scelti per " + weeks + (weeks === 1 ? " settimana" : " settimane") + " a partire dal " + fmtDate(dateStr) + "."
+      : "Scegli almeno un giorno della settimana.";
+  }
+  recWeeksI.addEventListener("input", updateRecHint);
+  recToggle.addEventListener("click", () => {
+    recurrenceOn = !recurrenceOn;
+    recToggle.classList.toggle("on", recurrenceOn);
+    recToggle.setAttribute("aria-checked", recurrenceOn ? "true" : "false");
+    recPanel.classList.toggle("hidden", !recurrenceOn);
+    updateRecHint();
+  });
+  updateRecHint();
+  addBlock.appendChild(recBlock);
+
   const addBtn = el("button", "btn-add", "+ Aggiungi a questo giorno");
   addBtn.addEventListener("click", () => {
     if (typeI.value === "plan" && !planI.value) { toast("Crea prima una scheda di allenamento."); return; }
-    entries.push({ id: uid("cal"), type: typeI.value, planId: planI.value || "", label: labelI.value.trim(), completed: false });
+    const makeEntry = () => ({ id: uid("cal"), type: typeI.value, planId: planI.value || "", label: labelI.value.trim(), completed: false });
+    if (!recurrenceOn) {
+      entries.push(makeEntry());
+      saveCalendar(); renderEntries(); renderCalendar();
+      labelI.value = ""; typeI.value = "plan"; syncVisibility();
+      toast("Aggiunto.");
+      return;
+    }
+    if (!selectedDays.size) { toast("Scegli almeno un giorno della settimana."); return; }
+    const weeks = Math.max(1, Math.min(26, parseInt(recWeeksI.value, 10) || 1));
+    const sigType = typeI.value, sigPlan = planI.value || "", sigLabel = labelI.value.trim();
+    const startD = new Date(dateStr + "T00:00:00");
+    let added = 0, skipped = 0;
+    for (let w = 0; w < weeks; w++) {
+      for (let off = 0; off < 7; off++) {
+        const d = new Date(startD.getFullYear(), startD.getMonth(), startD.getDate() + w * 7 + off);
+        if (!selectedDays.has(String(d.getDay()))) continue;
+        const iso = isoFromDateObj(d);
+        if (iso < dateStr) continue;
+        const list = state.calendar[iso] || (state.calendar[iso] = []);
+        const dup = list.some(e => e.type === sigType && (e.planId || "") === sigPlan && (e.label || "") === sigLabel);
+        if (dup) { skipped++; continue; }
+        list.push({ id: uid("cal"), type: sigType, planId: sigPlan, label: sigLabel, completed: false });
+        added++;
+      }
+    }
     saveCalendar(); renderEntries(); renderCalendar();
     labelI.value = ""; typeI.value = "plan"; syncVisibility();
-    toast("Aggiunto.");
+    toast(added ? `Aggiunti ${added} allenamenti` + (skipped ? ` (${skipped} già presenti)` : "") + "." : "Tutti gli allenamenti erano già presenti.");
   });
   addBlock.appendChild(addBtn);
   content.appendChild(addBlock);
@@ -2046,20 +3489,165 @@ function openCalendarForm(dateStr) {
 /* =========================================================
    JOURNAL
    ========================================================= */
+function parseOptNum(raw) {
+  const s = String(raw === undefined || raw === null ? "" : raw).trim().replace(",", ".");
+  if (s === "") return null;
+  const n = parseFloat(s);
+  return isNaN(n) ? NaN : n;
+}
+function clampOpt(v, min, max) {
+  if (v === null || isNaN(v)) return v;
+  return Math.min(max, Math.max(min, v));
+}
+function fmtNumIt(n) { return Number(n).toLocaleString("it-IT", { maximumFractionDigits: 1 }); }
+function journalMetricPoints(metric) {
+  const map = new Map();
+  state.journal.slice()
+    .sort((a, b) => String(a.date || "").localeCompare(String(b.date || "")) || (a.createdAt || 0) - (b.createdAt || 0))
+    .forEach(n => {
+      const v = n[metric];
+      if (v === null || v === undefined || v === "") return;
+      const num = Number(v);
+      if (isNaN(num) || !n.date) return;
+      map.set(n.date, { date: n.date, value: num });
+    });
+  return Array.from(map.values());
+}
+function buildJournalChart(title, unit, color, points, opts) {
+  const wrap = el("div", "jchart");
+  const last = points[points.length - 1];
+  const head = el("div", "jchart-head");
+  const unitTxt = unit ? (String(unit).startsWith("/") ? escapeHtml(unit) : " " + escapeHtml(unit)) : "";
+  head.innerHTML = `<span class="jchart-title">${escapeHtml(title)}</span><span class="jchart-value">${last ? escapeHtml(fmtNumIt(last.value)) + unitTxt : "—"}</span>`;
+  wrap.appendChild(head);
+  if (!points.length) { wrap.appendChild(el("div", "jchart-empty", "Nessun dato")); return wrap; }
+  const W = 260, H = 70, padX = 8, padY = 10;
+  const fixedMin = opts && opts.min !== undefined, fixedMax = opts && opts.max !== undefined;
+  let min = fixedMin ? opts.min : Math.min(...points.map(p => p.value));
+  let max = fixedMax ? opts.max : Math.max(...points.map(p => p.value));
+  if (max === min) { max += 1; if (!fixedMin) min = Math.max(0, min - 1); }
+  const n = points.length;
+  const xy = points.map((p, i) => {
+    const x = n === 1 ? W / 2 : padX + (i * (W - 2 * padX)) / (n - 1);
+    const y = H - padY - ((p.value - min) / (max - min)) * (H - 2 * padY);
+    return [x, Math.max(padY, Math.min(H - padY, y))];
+  });
+  const svgNS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("class", "jchart-svg");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", title + " nel tempo");
+  if (n > 1) {
+    const line = document.createElementNS(svgNS, "polyline");
+    line.setAttribute("points", xy.map(p => p[0].toFixed(1) + "," + p[1].toFixed(1)).join(" "));
+    line.setAttribute("fill", "none"); line.setAttribute("stroke", color); line.setAttribute("stroke-width", "2.5");
+    line.setAttribute("stroke-linecap", "round"); line.setAttribute("stroke-linejoin", "round");
+    svg.appendChild(line);
+  }
+  xy.forEach(([x, y]) => {
+    const c = document.createElementNS(svgNS, "circle");
+    c.setAttribute("cx", x.toFixed(1)); c.setAttribute("cy", y.toFixed(1)); c.setAttribute("r", "3"); c.setAttribute("fill", color);
+    svg.appendChild(c);
+  });
+  wrap.appendChild(svg);
+  const foot = el("div", "jchart-foot");
+  foot.innerHTML = n === 1 ? `<span>${fmtDate(points[0].date)}</span>` : `<span>${fmtDate(points[0].date)}</span><span>${fmtDate(points[n - 1].date)}</span>`;
+  wrap.appendChild(foot);
+  return wrap;
+}
+let journalQuickDate = todayIso();
+function findCheckinForDate(dateStr) {
+  return state.journal.find(n => n.date === dateStr && (n.isCheckin || n.weight != null || n.sleep != null || n.pain != null || n.energy != null));
+}
+function applyJournalMetrics(dateStr, weight, sleep, pain, energy) {
+  let note = findCheckinForDate(dateStr);
+  if (!note) {
+    note = { id: uid("note"), title: "Check-in", date: dateStr, body: "", createdAt: Date.now(), isCheckin: true };
+    state.journal.push(note);
+  }
+  note.weight = weight; note.sleep = sleep; note.pain = pain; note.energy = energy;
+  return note;
+}
+function renderJournalQuick() {
+  const wrap = $("#journalQuick");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  if (!journalQuickDate) journalQuickDate = todayIso();
+  const existing = findCheckinForDate(journalQuickDate);
+  const card = el("div", "jquick-card");
+  card.appendChild(el("div", "jquick-title", "Check-in rapido"));
+  const dateF = el("div", "field", '<label for="jqDate">Data</label>');
+  const dateI = el("input"); dateI.type = "date"; dateI.id = "jqDate"; dateI.value = journalQuickDate;
+  dateI.addEventListener("change", () => { journalQuickDate = dateI.value || todayIso(); renderJournal(); });
+  dateF.appendChild(dateI); card.appendChild(dateF);
+  const grid = el("div", "jquick-grid");
+  const mk = (id, label, ph, min, max, step, val) => {
+    const f = el("div", "field", `<label for="${id}">${label}</label>`);
+    const inp = el("input"); inp.type = "number"; inp.id = id; inp.inputMode = "decimal"; inp.min = String(min); inp.max = String(max); inp.step = String(step);
+    inp.placeholder = ph;
+    if (val !== null && val !== undefined && val !== "") inp.value = val;
+    f.appendChild(inp); grid.appendChild(f); return inp;
+  };
+  const wI = mk("jqWeight", "Peso (kg)", "es. 72,5", 20, 400, 0.1, existing ? existing.weight : null);
+  const sI = mk("jqSleep", "Sonno (h)", "es. 7,5", 0, 24, 0.5, existing ? existing.sleep : null);
+  const pI = mk("jqPain", "Dolore (0-10)", "0-10", 0, 10, 1, existing ? existing.pain : null);
+  const eI = mk("jqEnergy", "Energia (1-5)", "1-5", 1, 5, 1, existing ? existing.energy : null);
+  card.appendChild(grid);
+  const saveBtn = el("button", "btn-primary", existing ? "Aggiorna check-in" : "Salva check-in");
+  saveBtn.type = "button";
+  saveBtn.addEventListener("click", () => {
+    const d = dateI.value || todayIso();
+    const weight = clampOpt(parseOptNum(wI.value), 20, 400);
+    const sleep = clampOpt(parseOptNum(sI.value), 0, 24);
+    const pain = clampOpt(parseOptNum(pI.value), 0, 10);
+    const energy = clampOpt(parseOptNum(eI.value), 1, 5);
+    if ([weight, sleep, pain, energy].some(v => v !== null && isNaN(v))) { toast("Controlla i valori: usa solo numeri."); return; }
+    if (weight === null && sleep === null && pain === null && energy === null) { toast("Inserisci almeno un valore."); return; }
+    journalQuickDate = d;
+    applyJournalMetrics(d, weight, sleep, pain, energy);
+    saveJournal(); renderJournal(); toast("Check-in salvato.");
+  });
+  const hint = el("div", "jquick-hint", existing ? "Check-in già salvato per questo giorno: modificalo e salva." : "Compila solo i campi che vuoi.");
+  card.appendChild(saveBtn); card.appendChild(hint);
+  wrap.appendChild(card);
+}
+function renderJournalCharts() {
+  const wrap = $("#journalCharts");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const grid = el("div", "jchart-grid");
+  grid.appendChild(buildJournalChart("Peso corporeo", "kg", "#ff4d1c", journalMetricPoints("weight"), null));
+  grid.appendChild(buildJournalChart("Sonno", "h", "#5b8dae", journalMetricPoints("sleep"), { min: 0 }));
+  grid.appendChild(buildJournalChart("Dolore", "/10", "#e15252", journalMetricPoints("pain"), { min: 0, max: 10 }));
+  grid.appendChild(buildJournalChart("Energia", "/5", "#7fb069", journalMetricPoints("energy"), { min: 1, max: 5 }));
+  wrap.appendChild(grid);
+}
 function renderJournal() {
+  if (!journalQuickDate) journalQuickDate = todayIso();
+  renderJournalQuick();
+  renderJournalCharts();
   const list = $("#journalList"); list.innerHTML = "";
   const sorted = state.journal.slice().sort((a, b) => {
-    const byDate = b.date.localeCompare(a.date);
+    const byDate = String(b.date || "").localeCompare(String(a.date || ""));
     if (byDate !== 0) return byDate;
     return (b.createdAt || 0) - (a.createdAt || 0);
   });
   if (!sorted.length) { list.appendChild(el("div", "playlist-empty", "Nessuna nota. Scrivi la prima!")); return; }
   sorted.forEach(n => {
     const card = el("div", "note-card");
-    card.innerHTML = `<div class="n-head"><div class="n-title">${escapeHtml(n.title)}</div><div class="n-date">${fmtDate(n.date)}</div></div><div class="n-body">${escapeHtml(n.body)}</div>`;
+    const chips = [];
+    if (n.weight !== null && n.weight !== undefined && n.weight !== "") chips.push("⚖ " + escapeHtml(fmtNumIt(n.weight)) + " kg");
+    if (n.sleep !== null && n.sleep !== undefined && n.sleep !== "") chips.push("😴 " + escapeHtml(fmtNumIt(n.sleep)) + " h");
+    if (n.pain !== null && n.pain !== undefined && n.pain !== "") chips.push("🤕 " + escapeHtml(fmtNumIt(n.pain)) + "/10");
+    if (n.energy !== null && n.energy !== undefined && n.energy !== "") chips.push("⚡ " + escapeHtml(fmtNumIt(n.energy)) + "/5");
+    const metricsHtml = chips.length ? `<div class="n-metrics">${chips.join(" · ")}</div>` : "";
+    card.innerHTML = `<div class="n-head"><div class="n-title">${escapeHtml(n.title || (n.isCheckin ? "Check-in" : "Senza titolo"))}</div><div class="n-date">${fmtDate(n.date)}</div></div>` +
+      (n.body ? `<div class="n-body">${escapeHtml(n.body)}</div>` : "") + metricsHtml;
     const actions = el("div", "n-actions");
-    const editBtn = el("button", "", "Modifica"); editBtn.addEventListener("click", () => openNoteForm(n.id));
-    const delBtn = el("button", "", "Elimina");
+    const editBtn = el("button", "", "Modifica"); editBtn.title = "Modifica nota"; editBtn.setAttribute("aria-label", "Modifica nota " + (n.title || ""));
+    editBtn.addEventListener("click", () => openNoteForm(n.id));
+    const delBtn = el("button", "", "Elimina"); delBtn.title = "Elimina nota"; delBtn.setAttribute("aria-label", "Elimina nota " + (n.title || ""));
     delBtn.addEventListener("click", () => { if (!confirm("Eliminare la nota?")) return; state.journal = state.journal.filter(x => x.id !== n.id); saveJournal(); renderJournal(); });
     actions.appendChild(editBtn); actions.appendChild(delBtn);
     card.appendChild(actions);
@@ -2068,7 +3656,7 @@ function renderJournal() {
 }
 function openNoteForm(noteId) {
   const editing = !!noteId;
-  const note = editing ? { ...state.journal.find(n => n.id === noteId) } : { id: uid("note"), title: "", date: todayIso(), body: "", createdAt: Date.now() };
+  const note = editing ? { ...state.journal.find(n => n.id === noteId) } : { id: uid("note"), title: "", date: journalQuickDate || todayIso(), body: "", createdAt: Date.now() };
 
   const content = $("#sheetContent");
   content.innerHTML = "";
@@ -2085,13 +3673,38 @@ function openNoteForm(noteId) {
   const bodyI = el("textarea"); bodyI.value = note.body; bodyI.style.minHeight = "120px";
   bodyF.appendChild(bodyI); content.appendChild(bodyF);
 
+  content.appendChild(el("div", "subblock-header", "<span>CHECK-IN (OPZIONALE)</span>"));
+  const mkField = (label, val, ph, min, max, step) => {
+    const f = el("div", "field", `<label>${label}</label>`);
+    const inp = el("input"); inp.type = "number"; inp.inputMode = "decimal"; inp.min = String(min); inp.max = String(max); inp.step = String(step);
+    inp.placeholder = ph;
+    if (val !== null && val !== undefined && val !== "") inp.value = val;
+    f.appendChild(inp); return { f, inp };
+  };
+  const mRow1 = el("div", "field-row");
+  const weightFld = mkField("Peso (kg)", note.weight, "kg", 20, 400, 0.1);
+  const sleepFld = mkField("Sonno (h)", note.sleep, "h", 0, 24, 0.5);
+  mRow1.appendChild(weightFld.f); mRow1.appendChild(sleepFld.f); content.appendChild(mRow1);
+  const mRow2 = el("div", "field-row");
+  const painFld = mkField("Dolore (0-10)", note.pain, "0-10", 0, 10, 1);
+  const energyFld = mkField("Energia (1-5)", note.energy, "1-5", 1, 5, 1);
+  mRow2.appendChild(painFld.f); mRow2.appendChild(energyFld.f); content.appendChild(mRow2);
+
   const actions = el("div", "sheet-actions");
   const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.addEventListener("click", closeSheet);
   const saveBtn = el("button", "btn-primary", "Salva");
   saveBtn.addEventListener("click", () => {
-    note.title = titleI.value.trim() || "Senza titolo";
+    const weight = clampOpt(parseOptNum(weightFld.inp.value), 20, 400);
+    const sleep = clampOpt(parseOptNum(sleepFld.inp.value), 0, 24);
+    const pain = clampOpt(parseOptNum(painFld.inp.value), 0, 10);
+    const energy = clampOpt(parseOptNum(energyFld.inp.value), 1, 5);
+    if ([weight, sleep, pain, energy].some(v => v !== null && isNaN(v))) { toast("Controlla i valori: usa solo numeri."); return; }
+    const hasMetrics = weight !== null || sleep !== null || pain !== null || energy !== null;
+    note.title = titleI.value.trim() || (hasMetrics ? "Check-in" : "Senza titolo");
     note.date = dateI.value || todayIso();
     note.body = bodyI.value.trim();
+    note.weight = weight; note.sleep = sleep; note.pain = pain; note.energy = energy;
+    if (hasMetrics) note.isCheckin = true;
     if (editing) state.journal[state.journal.findIndex(n => n.id === noteId)] = note; else state.journal.push(note);
     saveJournal(); renderJournal(); closeSheet(); toast("Nota salvata.");
   });
@@ -2118,8 +3731,10 @@ function renderTechNotes() {
     card.innerHTML = `<div class="n-head"><div class="n-title">${escapeHtml(n.title)}</div><div class="n-date">${fmtDate(n.date)}</div></div><div class="n-body">${escapeHtml(n.body)}</div>`;
     const actions = el("div", "n-actions");
     if (!q) {
-      const up = el("button", "", "▲"); up.addEventListener("click", () => moveTechNote(globalIdx, -1));
-      const down = el("button", "", "▼"); down.addEventListener("click", () => moveTechNote(globalIdx, 1));
+      const up = el("button", "", "▲"); up.title = "Sposta nota su"; up.setAttribute("aria-label", "Sposta nota " + n.title + " su");
+      up.addEventListener("click", () => moveTechNote(globalIdx, -1));
+      const down = el("button", "", "▼"); down.title = "Sposta nota giù"; down.setAttribute("aria-label", "Sposta nota " + n.title + " giù");
+      down.addEventListener("click", () => moveTechNote(globalIdx, 1));
       actions.appendChild(up); actions.appendChild(down);
     }
     const editBtn = el("button", "", "Modifica"); editBtn.addEventListener("click", () => openTechNoteForm(n.id));
@@ -2201,14 +3816,15 @@ function renderMaxLiftChips() {
   row.appendChild(allChip);
   state.maxLiftOrder.forEach((name, idx) => {
     if (!state.maxLifts.some(e => e.exercise === name)) return; // hide exercises with no entries left
-    const chip = el("button", "chip" + (selectedMaxLiftExercise === name ? " active" : ""));
+    const chip = el(maxLiftReorderMode ? "div" : "button", "chip" + (selectedMaxLiftExercise === name ? " active" : ""));
     chip.appendChild(document.createTextNode(name));
-    chip.addEventListener("click", () => { if (maxLiftReorderMode) return; selectedMaxLiftExercise = name; maxLiftShowAll = false; expandedMaxLiftId = null; renderMaxLifts(); });
+    if (!maxLiftReorderMode) chip.addEventListener("click", () => { selectedMaxLiftExercise = name; maxLiftShowAll = false; expandedMaxLiftId = null; renderMaxLifts(); });
     if (maxLiftReorderMode) {
-      chip.style.marginTop = "22px";
       const moveWrap = el("div", "chip-move-btns");
-      const leftBtn = el("button", "", "◀"); leftBtn.addEventListener("click", (e) => { e.stopPropagation(); moveMaxLiftExercise(idx, -1); });
-      const rightBtn = el("button", "", "▶"); rightBtn.addEventListener("click", (e) => { e.stopPropagation(); moveMaxLiftExercise(idx, 1); });
+      const leftBtn = el("button", "", "◀"); leftBtn.type = "button"; leftBtn.title = "Sposta " + name + " a sinistra"; leftBtn.setAttribute("aria-label", "Sposta " + name + " a sinistra");
+      leftBtn.addEventListener("click", (e) => { e.stopPropagation(); moveMaxLiftExercise(idx, -1); });
+      const rightBtn = el("button", "", "▶"); rightBtn.type = "button"; rightBtn.title = "Sposta " + name + " a destra"; rightBtn.setAttribute("aria-label", "Sposta " + name + " a destra");
+      rightBtn.addEventListener("click", (e) => { e.stopPropagation(); moveMaxLiftExercise(idx, 1); });
       moveWrap.appendChild(leftBtn); moveWrap.appendChild(rightBtn);
       chip.appendChild(moveWrap);
     }
@@ -2412,7 +4028,7 @@ function wireGlobal() {
     syncAutoRestToggleUI();
   });
   $("#notifyToggle").addEventListener("click", () => {
-    const currentlyWanted = localStorage.getItem(K_NOTIFY) === "1";
+    const currentlyWanted = getNotifyWantedSetting();
     if (currentlyWanted) {
       localStorage.setItem(K_NOTIFY, "0");
       syncNotifyToggleUI();
@@ -2424,6 +4040,8 @@ function wireGlobal() {
       syncNotifyToggleUI();
       toast("Notifiche attivate.");
     } else if (Notification.permission === "denied") {
+      localStorage.setItem(K_NOTIFY, "0");
+      syncNotifyToggleUI();
       toast("Notifiche bloccate dal browser. Abilitale dalle impostazioni del sito per usarle.");
     } else {
       Notification.requestPermission().then(perm => {
@@ -2433,15 +4051,23 @@ function wireGlobal() {
       });
     }
   });
+  const restSoundT = $("#restSoundToggle"), restVibT = $("#restVibrationToggle");
+  if (restSoundT) restSoundT.addEventListener("click", () => {
+    setRestSoundSetting(!getRestSoundSetting());
+    syncRestAlertTogglesUI();
+    if (getRestSoundSetting()) { getBeepCtx(); playBeep(1); }
+  });
+  if (restVibT) restVibT.addEventListener("click", () => {
+    if (!("vibrate" in navigator)) { toast("La vibrazione non è supportata su questo browser."); return; }
+    setRestVibrationSetting(!getRestVibrationSetting());
+    syncRestAlertTogglesUI();
+    if (getRestVibrationSetting()) vibratePhone([100]);
+  });
   document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.view)));
+  document.querySelectorAll(".bottom-nav-btn").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.view)));
+  document.querySelectorAll(".subview-tab").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.subview)));
   $("#drawerAddPlan").addEventListener("click", () => { closeDrawer(); openPlanForm(null); });
   $("#btnAddPlanSettings").addEventListener("click", () => openPlanForm(null));
-  $("#btnAddTrack").addEventListener("click", () => openTrackForm(null));
-  $("#btnAddMusicSection").addEventListener("click", () => {
-    let n = 1; let name = "Nuova fase";
-    while (state.musicSections.includes(name)) { n++; name = "Nuova fase " + n; }
-    state.musicSections.push(name); saveMusicSections(); renderMusicSections();
-  });
   $("#btnAddGoal").addEventListener("click", () => openGoalForm(null));
   $("#btnAddNote").addEventListener("click", () => openNoteForm(null));
   $("#btnAddTechNote").addEventListener("click", () => openTechNoteForm(null));
@@ -2449,11 +4075,16 @@ function wireGlobal() {
   $("#maxLiftReorderToggle").addEventListener("click", () => {
     maxLiftReorderMode = !maxLiftReorderMode;
     $("#maxLiftReorderToggle").classList.toggle("on", maxLiftReorderMode);
+    $("#maxLiftReorderToggle").setAttribute("aria-pressed", maxLiftReorderMode ? "true" : "false");
     renderMaxLiftChips();
   });
   $("#techNotesSearch").addEventListener("input", (e) => { techNotesQuery = e.target.value; renderTechNotes(); });
   $("#calPrev").addEventListener("click", () => { calState.month--; if (calState.month < 0) { calState.month = 11; calState.year--; } renderCalendar(); });
   $("#calNext").addEventListener("click", () => { calState.month++; if (calState.month > 11) { calState.month = 0; calState.year++; } renderCalendar(); });
+  const calDupPrevBtn = $("#calDupPrev"), calDupNextBtn = $("#calDupNext"), calDupBtn = $("#calDuplicateWeek");
+  if (calDupPrevBtn) calDupPrevBtn.addEventListener("click", () => shiftCalDupWeek(-1));
+  if (calDupNextBtn) calDupNextBtn.addEventListener("click", () => shiftCalDupWeek(1));
+  if (calDupBtn) calDupBtn.addEventListener("click", duplicateSelectedWeek);
   $("#celebrationCloseBtn").addEventListener("click", hideCelebration);
   $("#btnExportBackup").addEventListener("click", exportBackup);
   $("#btnImportBackup").addEventListener("click", () => $("#importBackupInput").click());
@@ -2475,23 +4106,81 @@ function wireGlobal() {
 
 /* =========================================================
    BACKUP — export / import everything stored in localStorage
-   (uploaded audio files themselves are not included: they live in
-   IndexedDB and can be large; path-based audio in the project's
-   audio/ folder is unaffected either way since it's not app data)
    ========================================================= */
+const K_LAST_BACKUP_EXPORT = "mca_last_backup_export";
+const K_STOPWATCH_BEEP = "mca_stopwatch_beep";
+const BACKUP_REMINDER_DAYS = 14;
+const BACKUP_REMINDER_MS = BACKUP_REMINDER_DAYS * 24 * 60 * 60 * 1000;
+
+function renderBackupStatus() {
+  const node = $("#backupStatus");
+  if (!node) return;
+  const raw = localStorage.getItem(K_LAST_BACKUP_EXPORT);
+  const ts = raw ? new Date(raw).getTime() : NaN;
+  if (!raw || isNaN(ts)) {
+    node.textContent = "Ultimo backup: nessun export registrato.";
+    node.classList.remove("warn");
+    return;
+  }
+  const when = new Date(ts).toLocaleString("it-IT", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const elapsed = Date.now() - ts;
+  let text = "Ultimo backup esportato: " + when + ".";
+  const stale = elapsed > BACKUP_REMINDER_MS;
+  if (stale) {
+    const days = Math.floor(elapsed / 86400000);
+    text += " Sono passati " + days + " giorni: esporta un nuovo backup.";
+  }
+  node.textContent = text;
+  node.classList.toggle("warn", stale);
+}
+
+function parseProgressValue(raw) {
+  try {
+    const val = JSON.parse(raw || "{}");
+    return val && typeof val === "object" && !Array.isArray(val) ? val : {};
+  } catch (e) { return {}; }
+}
+function getProgressSnapshot() {
+  const out = {};
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (!key || !key.startsWith(K_PROGRESS_PREFIX)) continue;
+    const planId = key.slice(K_PROGRESS_PREFIX.length);
+    if (!planId) continue;
+    const val = parseProgressValue(localStorage.getItem(key));
+    if (Object.keys(val).length) out[planId] = val;
+  }
+  return out;
+}
+function getSettingsSnapshot() {
+  return {
+    autoRest: getAutoRestSetting(),
+    notifyRest: getNotifyWantedSetting(),
+    stopwatchBeep: parseInt(localStorage.getItem(K_STOPWATCH_BEEP) || "0", 10) || 0,
+    restSound: getRestSoundSetting(),
+    restVibration: getRestVibrationSetting()
+  };
+}
 function exportBackup() {
+  saveProgress();
+  const exportedAt = new Date().toISOString();
   const payload = {
-    exportedAt: new Date().toISOString(),
+    app: "MyCalisthenicsApp",
+    version: 2,
+    exportedAt,
     plans: state.plans,
-    tracks: state.tracks,
     goals: state.goals,
     calendar: state.calendar,
     journal: state.journal,
     techNotes: state.techNotes,
     maxLifts: state.maxLifts,
     maxLiftOrder: state.maxLiftOrder,
-    musicSections: state.musicSections,
-    planGroupOrder: state.planGroupOrder
+    planGroupOrder: state.planGroupOrder,
+    progress: getProgressSnapshot(),
+    exerciseHistory: state.exerciseHistory,
+    sessions: state.sessions,
+    settings: getSettingsSnapshot(),
+    lastPlanId: state.currentPlanId
   };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
   const url = URL.createObjectURL(blob);
@@ -2500,14 +4189,9 @@ function exportBackup() {
   a.download = "mycalisthenicsapp-backup-" + todayIso() + ".json";
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+  localStorage.setItem(K_LAST_BACKUP_EXPORT, exportedAt);
+  renderBackupStatus();
   toast("Backup scaricato.");
-}
-function mergeById(existing, incoming) {
-  if (!Array.isArray(incoming)) return existing;
-  const ids = new Set(existing.map(x => x.id));
-  let added = 0;
-  incoming.forEach(item => { if (item && item.id && !ids.has(item.id)) { existing.push(item); ids.add(item.id); added++; } });
-  return added;
 }
 function mergeStrings(existing, incoming) {
   if (!Array.isArray(incoming)) return 0;
@@ -2515,38 +4199,513 @@ function mergeStrings(existing, incoming) {
   incoming.forEach(s => { if (s && !existing.includes(s)) { existing.push(s); added++; } });
   return added;
 }
+
+/* Import: old backups only have the original fields, so every new field is
+   optional. Items are matched by id (or by content for very old entries
+   without id) so importing the same file twice adds nothing twice. */
+function calendarEntriesFor(dayValue) {
+  if (Array.isArray(dayValue)) return dayValue;
+  if (dayValue && typeof dayValue === "object") return [dayValue];
+  return [];
+}
+function itemSignature(kind, item) {
+  if (!item || typeof item !== "object") return "";
+  switch (kind) {
+    case "goals": return JSON.stringify([item.title, item.description, item.startDate, item.targetDate, item.achievedDate, item.maxLiftExercise || "", item.targetValue === undefined ? null : item.targetValue, item.baseValue === undefined ? null : item.baseValue]);
+    case "journal": return JSON.stringify([item.title, item.date, item.body, item.weight === undefined || item.weight === null ? "" : item.weight, item.sleep === undefined || item.sleep === null ? "" : item.sleep, item.pain === undefined || item.pain === null ? "" : item.pain, item.energy === undefined || item.energy === null ? "" : item.energy]);
+    case "techNotes": return JSON.stringify([item.title, item.date, item.body]);
+    case "maxLifts": return JSON.stringify([item.exercise, item.date, item.value, item.unit, item.note]);
+    case "calendar": return JSON.stringify([item.type, item.planId, item.label, item.completed]);
+    default: {
+      const copy = Object.assign({}, item);
+      delete copy.id;
+      return JSON.stringify(copy);
+    }
+  }
+}
+function normalizeIncomingItem(kind, item) {
+  if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+  const out = Object.assign({}, item);
+  if (kind === "calendar" && out.completed === undefined) out.completed = false;
+  return out;
+}
+function mergeItems(existing, incoming, kind) {
+  if (!Array.isArray(incoming)) return 0;
+  let added = 0;
+  const ids = new Set();
+  const sigs = new Set();
+  existing.forEach(x => {
+    if (!x || typeof x !== "object") return;
+    if (x.id) ids.add(x.id);
+    const s = itemSignature(kind, x);
+    if (s) sigs.add(s);
+  });
+  incoming.forEach(raw => {
+    const item = normalizeIncomingItem(kind, raw);
+    if (!item) return;
+    if (item.id) {
+      if (ids.has(item.id)) return;
+      existing.push(item); ids.add(item.id); added++;
+      const s = itemSignature(kind, item);
+      if (s) sigs.add(s);
+    } else {
+      const s = itemSignature(kind, item);
+      if (s && sigs.has(s)) return;
+      item.id = uid("imp");
+      existing.push(item); ids.add(item.id); added++;
+      if (s) sigs.add(s);
+    }
+  });
+  return added;
+}
+function mergeCalendar(existing, incoming) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return 0;
+  let added = 0;
+  Object.keys(incoming).forEach(dateStr => {
+    const entries = calendarEntriesFor(incoming[dateStr]);
+    if (!entries.length) return;
+    if (!existing[dateStr]) existing[dateStr] = [];
+    added += mergeItems(existing[dateStr], entries, "calendar");
+  });
+  return added;
+}
+function countCalendarEntries(cal) {
+  if (!cal || typeof cal !== "object" || Array.isArray(cal)) return 0;
+  let n = 0;
+  Object.keys(cal).forEach(ds => { n += calendarEntriesFor(cal[ds]).filter(e => e && typeof e === "object").length; });
+  return n;
+}
+function restoreCalendarFromBackup(cal) {
+  const out = {};
+  if (!cal || typeof cal !== "object" || Array.isArray(cal)) return out;
+  Object.keys(cal).forEach(ds => {
+    const list = [];
+    calendarEntriesFor(cal[ds]).forEach(raw => {
+      const entry = normalizeIncomingItem("calendar", raw);
+      if (!entry) return;
+      if (!entry.id) entry.id = uid("cal");
+      list.push(entry);
+    });
+    if (list.length) out[ds] = list;
+  });
+  return out;
+}
+function previewCalendarMerge(existing, incoming) {
+  const copy = {};
+  Object.keys(existing).forEach(ds => { copy[ds] = Array.isArray(existing[ds]) ? existing[ds].slice() : []; });
+  return mergeCalendar(copy, incoming);
+}
+function countProgressMapEntries(progressObj) {
+  if (!progressObj || typeof progressObj !== "object" || Array.isArray(progressObj)) return 0;
+  let n = 0;
+  Object.keys(progressObj).forEach(k => { if (k !== "_sets") n++; });
+  const sets = progressObj._sets;
+  if (sets && typeof sets === "object" && !Array.isArray(sets)) {
+    Object.keys(sets).forEach(exId => { if (Array.isArray(sets[exId])) n += sets[exId].filter(s => s && typeof s === "object").length; });
+  }
+  return n;
+}
+function countProgressEntries(incoming) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return 0;
+  let n = 0;
+  Object.keys(incoming).forEach(planId => { n += countProgressMapEntries(incoming[planId]); });
+  return n;
+}
+function mergeProgressObjects(cur, src) {
+  let added = 0;
+  if (!src || typeof src !== "object" || Array.isArray(src)) return added;
+  Object.keys(src).forEach(k => {
+    if (k === "_sets") return;
+    if (!Object.prototype.hasOwnProperty.call(cur, k)) { cur[k] = src[k]; added++; }
+  });
+  const srcSets = src._sets;
+  if (srcSets && typeof srcSets === "object" && !Array.isArray(srcSets)) {
+    let curSets = cur._sets;
+    if (!curSets || typeof curSets !== "object" || Array.isArray(curSets)) curSets = {};
+    Object.keys(srcSets).forEach(exId => {
+      const incomingSets = Array.isArray(srcSets[exId]) ? srcSets[exId].filter(s => s && typeof s === "object") : [];
+      if (!incomingSets.length) return;
+      const existingSets = Array.isArray(curSets[exId]) ? curSets[exId] : [];
+      if (!existingSets.length) {
+        curSets[exId] = incomingSets.map(normalizeSetLog);
+        added += incomingSets.length;
+      }
+    });
+    if (Object.keys(curSets).length) cur._sets = curSets;
+  }
+  return added;
+}
+function previewProgressMerge(incoming) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return 0;
+  let added = 0;
+  Object.keys(incoming).forEach(planId => {
+    const src = incoming[planId];
+    if (!planId || !src || typeof src !== "object" || Array.isArray(src)) return;
+    const cur = JSON.parse(JSON.stringify(parseProgressValue(localStorage.getItem(K_PROGRESS_PREFIX + planId))));
+    added += mergeProgressObjects(cur, src);
+  });
+  return added;
+}
+function applyProgressMerge(incoming) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return 0;
+  let added = 0;
+  Object.keys(incoming).forEach(planId => {
+    const src = incoming[planId];
+    if (!planId || !src || typeof src !== "object" || Array.isArray(src)) return;
+    const key = K_PROGRESS_PREFIX + planId;
+    const cur = parseProgressValue(localStorage.getItem(key));
+    const n = mergeProgressObjects(cur, src);
+    if (n > 0) { added += n; localStorage.setItem(key, JSON.stringify(cur)); }
+  });
+  return added;
+}
+function sanitizeExerciseHistory(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return out;
+  Object.keys(raw).forEach(key => {
+    const rec = raw[key];
+    if (!rec || typeof rec !== "object" || !Array.isArray(rec.sets)) return;
+    const sets = rec.sets.filter(s => s && typeof s === "object").map(normalizeSetLog);
+    if (!sets.length) return;
+    out[key] = { name: rec.name || key, date: rec.date || "", sets };
+  });
+  return out;
+}
+function previewExerciseHistoryMerge(incoming) {
+  const hist = sanitizeExerciseHistory(incoming);
+  let n = 0;
+  Object.keys(hist).forEach(k => { if (!state.exerciseHistory || !state.exerciseHistory[k]) n++; });
+  return n;
+}
+function applyExerciseHistoryMerge(incoming) {
+  const hist = sanitizeExerciseHistory(incoming);
+  let n = 0;
+  if (!state.exerciseHistory || typeof state.exerciseHistory !== "object" || Array.isArray(state.exerciseHistory)) state.exerciseHistory = {};
+  Object.keys(hist).forEach(k => { if (!state.exerciseHistory[k]) { state.exerciseHistory[k] = hist[k]; n++; } });
+  return n;
+}
+function clearProgressKeys() {
+  const keys = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && key.startsWith(K_PROGRESS_PREFIX)) keys.push(key);
+  }
+  keys.forEach(k => localStorage.removeItem(k));
+}
+function restoreProgressFromBackup(incoming) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return 0;
+  let n = 0;
+  Object.keys(incoming).forEach(planId => {
+    const src = incoming[planId];
+    if (!planId || !src || typeof src !== "object" || Array.isArray(src)) return;
+    if (Object.keys(src).length) {
+      localStorage.setItem(K_PROGRESS_PREFIX + planId, JSON.stringify(src));
+      n += countProgressMapEntries(src);
+    }
+  });
+  return n;
+}
+function truthySetting(v) { return v === true || v === 1 || v === "1" || v === "true"; }
+function countBackupSettings(settings) {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return 0;
+  let n = 0;
+  if (settings.autoRest !== undefined) n++;
+  if (settings.notifyRest !== undefined) n++;
+  if (settings.stopwatchBeep !== undefined && settings.stopwatchBeep !== null && !isNaN(parseInt(settings.stopwatchBeep, 10))) n++;
+  if (settings.restSound !== undefined) n++;
+  if (settings.restVibration !== undefined) n++;
+  return n;
+}
+function previewSettingsApply(settings) {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return 0;
+  let n = 0;
+  if (settings.autoRest !== undefined && localStorage.getItem(K_AUTO_REST) === null) n++;
+  if (settings.notifyRest !== undefined && localStorage.getItem(K_NOTIFY) === null) n++;
+  if (settings.stopwatchBeep !== undefined && settings.stopwatchBeep !== null && localStorage.getItem(K_STOPWATCH_BEEP) === null) {
+    const v = parseInt(settings.stopwatchBeep, 10);
+    if (!isNaN(v) && v >= 0) n++;
+  }
+  if (settings.restSound !== undefined && localStorage.getItem(K_REST_SOUND) === null) n++;
+  if (settings.restVibration !== undefined && localStorage.getItem(K_REST_VIBRATION) === null) n++;
+  return n;
+}
+function applySettings(settings) {
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) return 0;
+  let n = 0;
+  if (settings.autoRest !== undefined && localStorage.getItem(K_AUTO_REST) === null) {
+    localStorage.setItem(K_AUTO_REST, truthySetting(settings.autoRest) ? "1" : "0"); n++;
+  }
+  if (settings.notifyRest !== undefined && localStorage.getItem(K_NOTIFY) === null) {
+    localStorage.setItem(K_NOTIFY, truthySetting(settings.notifyRest) ? "1" : "0"); n++;
+  }
+  if (settings.stopwatchBeep !== undefined && settings.stopwatchBeep !== null && localStorage.getItem(K_STOPWATCH_BEEP) === null) {
+    const v = parseInt(settings.stopwatchBeep, 10);
+    if (!isNaN(v) && v >= 0) {
+      localStorage.setItem(K_STOPWATCH_BEEP, String(v));
+      stopwatch.beepIntervalSec = v;
+      const beepInput = $("#stopwatchBeepInterval");
+      if (beepInput) beepInput.value = v || "";
+      n++;
+    }
+  }
+  if (settings.restSound !== undefined && localStorage.getItem(K_REST_SOUND) === null) {
+    localStorage.setItem(K_REST_SOUND, truthySetting(settings.restSound) ? "1" : "0"); n++;
+  }
+  if (settings.restVibration !== undefined && localStorage.getItem(K_REST_VIBRATION) === null) {
+    localStorage.setItem(K_REST_VIBRATION, truthySetting(settings.restVibration) ? "1" : "0"); n++;
+  }
+  return n;
+}
+function countStringsMissing(existing, incoming) {
+  if (!Array.isArray(incoming)) return 0;
+  let n = 0;
+  incoming.forEach(s => { if (typeof s === "string" && s && !existing.includes(s)) n++; });
+  return n;
+}
+function stripIds(v) {
+  if (Array.isArray(v)) return v.map(stripIds);
+  if (v && typeof v === "object") {
+    const out = {};
+    Object.keys(v).sort().forEach(k => { if (k !== "id") out[k] = stripIds(v[k]); });
+    return out;
+  }
+  return v;
+}
+function isUntouchedSeedPlan(p) {
+  if (!p) return false;
+  const seed = JSON.parse(JSON.stringify(seedPlans()[0]));
+  seed.group = seed.group || "Generale";
+  if (seed.estimatedMinutes === undefined) seed.estimatedMinutes = 0;
+  if (seed.archived === undefined) seed.archived = false;
+  seed.phases.forEach(ph => {
+    if (ph.restAfter === undefined) ph.restAfter = 0;
+    ph.exercises.forEach(e => { if (e.restAfter === undefined) e.restAfter = 0; if (e.repScheme === undefined) e.repScheme = null; });
+  });
+  return JSON.stringify(stripIds(p)) === JSON.stringify(stripIds(seed));
+}
+
+/* True when the browser holds only the auto-generated starter content, so an
+   import can restore the backup as-is instead of merging into the seed plan. */
+function isFreshTarget() {
+  if (state.goals.length || state.journal.length || state.techNotes.length || state.maxLifts.length || state.maxLiftOrder.length) return false;
+  if (Object.keys(state.calendar).some(ds => calendarEntriesFor(state.calendar[ds]).length)) return false;
+  if (Object.keys(getProgressSnapshot()).length) return false;
+  if (Object.keys(state.exerciseHistory || {}).length) return false;
+  if ((state.sessions || []).length) return false;
+  if (localStorage.getItem(K_AUTO_REST) !== null || localStorage.getItem(K_NOTIFY) !== null || localStorage.getItem(K_STOPWATCH_BEEP) !== null) return false;
+  if (localStorage.getItem(K_REST_SOUND) !== null || localStorage.getItem(K_REST_VIBRATION) !== null) return false;
+  if (state.plans.length === 0) return true;
+  if (state.plans.length !== 1 || !isUntouchedSeedPlan(state.plans[0])) return false;
+  if (state.planGroupOrder.length && !(state.planGroupOrder.length === 1 && state.planGroupOrder[0] === "Skills")) return false;
+  return true;
+}
+
+function buildImportPreview(data) {
+  const restoreMode = isFreshTarget();
+  const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0 };
+  if (restoreMode) {
+    counts.plans = Array.isArray(data.plans) ? data.plans.filter(p => p && typeof p === "object").length : 0;
+    counts.goals = Array.isArray(data.goals) ? data.goals.filter(g => g && typeof g === "object").length : 0;
+    counts.journal = Array.isArray(data.journal) ? data.journal.filter(n => n && typeof n === "object").length : 0;
+    counts.techNotes = Array.isArray(data.techNotes) ? data.techNotes.filter(n => n && typeof n === "object").length : 0;
+    counts.maxLifts = Array.isArray(data.maxLifts) ? data.maxLifts.filter(e => e && typeof e === "object").length : 0;
+    counts.calendar = countCalendarEntries(data.calendar);
+    counts.progress = countProgressEntries(data.progress);
+    counts.exerciseHistory = Object.keys(sanitizeExerciseHistory(data.exerciseHistory)).length;
+    counts.sessions = sanitizeSessionsList(data.sessions).length;
+    counts.settings = countBackupSettings(data.settings);
+  } else {
+    counts.plans = mergeItems(state.plans.slice(), data.plans, "plans");
+    counts.goals = mergeItems(state.goals.slice(), data.goals, "goals");
+    counts.journal = mergeItems(state.journal.slice(), data.journal, "journal");
+    counts.techNotes = mergeItems(state.techNotes.slice(), data.techNotes, "techNotes");
+    counts.maxLifts = mergeItems(state.maxLifts.slice(), data.maxLifts, "maxLifts");
+    counts.calendar = previewCalendarMerge(state.calendar, data.calendar);
+    counts.progress = previewProgressMerge(data.progress);
+    counts.exerciseHistory = previewExerciseHistoryMerge(data.exerciseHistory);
+    counts.sessions = mergeItems(state.sessions.slice(), sanitizeSessionsList(data.sessions), "sessions");
+    counts.settings = previewSettingsApply(data.settings);
+  }
+  const rows = [
+    { label: "Schede", count: counts.plans },
+    { label: "Obiettivi", count: counts.goals },
+    { label: "Diario", count: counts.journal },
+    { label: "Note tecniche", count: counts.techNotes },
+    { label: "Massimali", count: counts.maxLifts },
+    { label: "Eventi calendario", count: counts.calendar },
+    { label: "Progressi sessione", count: counts.progress },
+    { label: "Ultima volta (storico)", count: counts.exerciseHistory },
+    { label: "Storico sessioni", count: counts.sessions },
+    { label: "Impostazioni", count: counts.settings }
+  ];
+  return { restoreMode, counts, rows, total: rows.reduce((s, r) => s + r.count, 0) };
+}
+
+function applyImport(data, restoreMode) {
+  const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0 };
+  const clone = (v) => JSON.parse(JSON.stringify(v));
+
+  if (restoreMode) {
+    state.plans = (Array.isArray(data.plans) ? clone(data.plans) : []).filter(p => p && typeof p === "object" && !Array.isArray(p));
+    state.plans.forEach(p => {
+      if (!p.id) p.id = uid("plan");
+      if (!p.group) p.group = "Generale";
+      if (p.estimatedMinutes === undefined) p.estimatedMinutes = 0;
+      if (p.archived === undefined) p.archived = false;
+      if (!Array.isArray(p.phases)) p.phases = [];
+      p.phases.forEach(ph => {
+        if (ph.restAfter === undefined) ph.restAfter = 0;
+        if (!Array.isArray(ph.exercises)) ph.exercises = [];
+        ph.exercises.forEach(e => {
+          if (!e || typeof e !== "object") return;
+          if (!e.id) e.id = uid(e.type === "circuit" ? "circuit" : "ex");
+          if (e.restAfter === undefined) e.restAfter = 0;
+          if (e.repScheme === undefined) e.repScheme = null;
+          if (e.type === "circuit") {
+            if (!Array.isArray(e.steps)) e.steps = [];
+            e.steps.forEach(st => { if (st && typeof st === "object" && !st.id) st.id = uid("cstep"); });
+          }
+        });
+      });
+    });
+
+    state.goals = (Array.isArray(data.goals) ? clone(data.goals) : []).filter(g => g && typeof g === "object" && !Array.isArray(g));
+    state.goals.forEach(g => { if (!g.id) g.id = uid("goal"); });
+
+    state.journal = (Array.isArray(data.journal) ? clone(data.journal) : []).filter(n => n && typeof n === "object" && !Array.isArray(n));
+    state.journal.forEach((n, i) => { if (!n.id) n.id = uid("note"); if (!n.createdAt) n.createdAt = i; });
+
+    state.techNotes = (Array.isArray(data.techNotes) ? clone(data.techNotes) : []).filter(n => n && typeof n === "object" && !Array.isArray(n));
+    state.techNotes.forEach(n => { if (!n.id) n.id = uid("tnote"); });
+
+    state.maxLifts = (Array.isArray(data.maxLifts) ? clone(data.maxLifts) : []).filter(e => e && typeof e === "object" && !Array.isArray(e));
+    state.maxLifts.forEach((e, i) => { if (!e.id) e.id = uid("pr"); if (!e.createdAt) e.createdAt = i; if (e.unit === undefined) e.unit = ""; if (e.note === undefined) e.note = ""; });
+
+    state.calendar = restoreCalendarFromBackup(data.calendar);
+
+    state.maxLiftOrder = Array.isArray(data.maxLiftOrder) ? data.maxLiftOrder.filter(s => typeof s === "string" && s) : [];
+    state.maxLifts.forEach(e => { if (e.exercise && !state.maxLiftOrder.includes(e.exercise)) state.maxLiftOrder.push(e.exercise); });
+
+    const groups = [];
+    state.plans.forEach(p => { if (!groups.includes(p.group)) groups.push(p.group); });
+    state.planGroupOrder = Array.isArray(data.planGroupOrder) ? data.planGroupOrder.filter(s => typeof s === "string" && s) : groups.slice();
+    groups.forEach(g => { if (!state.planGroupOrder.includes(g)) state.planGroupOrder.push(g); });
+
+    clearProgressKeys();
+    counts.progress = restoreProgressFromBackup(data.progress);
+    state.exerciseHistory = sanitizeExerciseHistory(data.exerciseHistory);
+    counts.exerciseHistory = Object.keys(state.exerciseHistory).length;
+    state.sessions = sanitizeSessionsList(data.sessions);
+    state.sessions.forEach(s => { if (!s.id) s.id = uid("ses"); });
+    counts.sessions = state.sessions.length;
+    counts.settings = applySettings(data.settings);
+    counts.plans = state.plans.length;
+    counts.goals = state.goals.length;
+    counts.journal = state.journal.length;
+    counts.techNotes = state.techNotes.length;
+    counts.maxLifts = state.maxLifts.length;
+    counts.calendar = countCalendarEntries(state.calendar);
+
+    const preferred = data.lastPlanId ? state.plans.find(p => p.id === data.lastPlanId && !p.archived) : null;
+    const firstActive = preferred || state.plans.find(p => !p.archived) || state.plans[0] || null;
+    state.currentPlanId = firstActive ? firstActive.id : null;
+    if (state.currentPlanId) localStorage.setItem(K_LAST_PLAN, state.currentPlanId); else localStorage.removeItem(K_LAST_PLAN);
+  } else {
+    saveProgress();
+    counts.plans = mergeItems(state.plans, data.plans, "plans");
+    counts.goals = mergeItems(state.goals, data.goals, "goals");
+    counts.journal = mergeItems(state.journal, data.journal, "journal");
+    counts.techNotes = mergeItems(state.techNotes, data.techNotes, "techNotes");
+    counts.maxLifts = mergeItems(state.maxLifts, data.maxLifts, "maxLifts");
+    counts.calendar = mergeCalendar(state.calendar, data.calendar);
+    counts.progress = applyProgressMerge(data.progress);
+    counts.exerciseHistory = applyExerciseHistoryMerge(data.exerciseHistory);
+    counts.sessions = mergeItems(state.sessions, sanitizeSessionsList(data.sessions), "sessions");
+    mergeStrings(state.maxLiftOrder, data.maxLiftOrder);
+    state.maxLifts.forEach(e => { if (e.exercise && !state.maxLiftOrder.includes(e.exercise)) state.maxLiftOrder.push(e.exercise); });
+    mergeStrings(state.planGroupOrder, data.planGroupOrder);
+    counts.settings = applySettings(data.settings);
+
+    if (!state.currentPlanId || !state.plans.some(p => p.id === state.currentPlanId)) {
+      const firstActive = state.plans.find(p => !p.archived) || state.plans[0] || null;
+      state.currentPlanId = firstActive ? firstActive.id : null;
+      if (state.currentPlanId) localStorage.setItem(K_LAST_PLAN, state.currentPlanId);
+    }
+  }
+
+  state.plans.forEach(p => ensureGroupInOrder(p.group));
+  savePlans(); saveGoals(); saveCalendar(); saveJournal(); saveTechNotes(); saveExerciseHistory(); saveSessions(); saveMaxLifts(); saveMaxLiftOrder(); savePlanGroupOrder();
+  loadProgressForCurrentPlan();
+
+  const backupTs = data.exportedAt ? new Date(data.exportedAt).getTime() : NaN;
+  if (!isNaN(backupTs)) {
+    const currentTs = new Date(localStorage.getItem(K_LAST_BACKUP_EXPORT) || 0).getTime() || 0;
+    if (backupTs > currentTs) localStorage.setItem(K_LAST_BACKUP_EXPORT, new Date(backupTs).toISOString());
+  }
+
+  syncAutoRestToggleUI(); syncNotifyToggleUI(); syncRestAlertTogglesUI();
+  renderDrawer(); renderWorkout(); renderSettingsPlans(); renderSettingsArchive(); renderBackupStatus();
+  return counts;
+}
+
+function showImportPreview(data, preview) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Anteprima importazione"));
+
+  const intro = el("div", "gen-hint");
+  const when = data.exportedAt ? new Date(data.exportedAt) : null;
+  let introText = "";
+  if (when && !isNaN(when.getTime())) {
+    introText += "Backup esportato il " + when.toLocaleString("it-IT", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) + ". ";
+  }
+  introText += preview.restoreMode
+    ? "Non ci sono dati personali su questo dispositivo: il backup verrà ripristinato."
+    : "I dati verranno aggiunti a quelli già presenti. Nulla viene cancellato.";
+  intro.textContent = introText;
+  content.appendChild(intro);
+
+  const list = el("div", "import-preview-list");
+  preview.rows.forEach(r => {
+    const row = el("div", "import-preview-row" + (r.count ? "" : " zero"));
+    row.appendChild(el("span", "", r.label));
+    row.appendChild(el("strong", "", String(r.count)));
+    list.appendChild(row);
+  });
+  content.appendChild(list);
+
+  if (!preview.total) content.appendChild(el("div", "gen-hint", "Nessun nuovo dato da importare: questo backup è già presente."));
+
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", preview.total ? "Annulla" : "Chiudi");
+  cancelBtn.addEventListener("click", closeSheet);
+  actions.appendChild(cancelBtn);
+  if (preview.total > 0) {
+    const okBtn = el("button", "btn-primary", preview.restoreMode ? "Ripristina" : "Importa");
+    okBtn.addEventListener("click", () => {
+      closeSheet();
+      const counts = applyImport(data, preview.restoreMode);
+      if (preview.restoreMode) {
+        toast(`Backup ripristinato: ${counts.plans} schede, ${counts.goals} obiettivi, ${counts.journal} note diario, ${counts.techNotes} note tecniche, ${counts.maxLifts} massimali, ${counts.calendar} eventi calendario, ${counts.progress} progressi, ${counts.exerciseHistory} storico, ${counts.sessions} sessioni, ${counts.settings} impostazioni.`);
+      } else {
+        toast(`Uniti: +${counts.plans} schede, +${counts.goals} obiettivi, +${counts.journal} note diario, +${counts.techNotes} note tecniche, +${counts.maxLifts} massimali, +${counts.calendar} eventi calendario, +${counts.progress} progressi, +${counts.exerciseHistory} storico, +${counts.sessions} sessioni, +${counts.settings} impostazioni.`);
+      }
+    });
+    actions.appendChild(okBtn);
+  }
+  content.appendChild(actions);
+  openSheet();
+}
+
 function importBackup(file) {
   const reader = new FileReader();
+  reader.onerror = () => toast("Impossibile leggere il file.");
   reader.onload = () => {
     let data;
     try { data = JSON.parse(reader.result); } catch (e) { toast("File non valido."); return; }
-    if (!confirm("Importare questo backup? Verrà UNITO ai dati già presenti (nulla verrà cancellato) — eventuali canzoni/schede duplicate potrai eliminarle a mano dopo, se vuoi.")) return;
-
-    const addedPlans = mergeById(state.plans, data.plans);
-    const addedTracks = mergeById(state.tracks, data.tracks);
-    const addedGoals = mergeById(state.goals, data.goals);
-    const addedNotes = mergeById(state.journal, data.journal);
-    const addedTechNotes = mergeById(state.techNotes, data.techNotes);
-    const addedMaxLifts = mergeById(state.maxLifts, data.maxLifts);
-    mergeStrings(state.maxLiftOrder, data.maxLiftOrder);
-    const addedSections = mergeStrings(state.musicSections, data.musicSections);
-    mergeStrings(state.planGroupOrder, data.planGroupOrder);
-
-    let addedCalEntries = 0;
-    if (data.calendar && typeof data.calendar === "object") {
-      Object.keys(data.calendar).forEach(dateStr => {
-        if (!Array.isArray(data.calendar[dateStr])) return;
-        if (!state.calendar[dateStr]) state.calendar[dateStr] = [];
-        addedCalEntries += mergeById(state.calendar[dateStr], data.calendar[dateStr]);
-      });
-    }
-
-    savePlans(); saveTracks(); saveGoals(); saveJournal(); saveTechNotes(); saveMaxLifts(); saveMaxLiftOrder(); saveMusicSections(); savePlanGroupOrder(); saveCalendar();
-    state.plans.forEach(p => ensureGroupInOrder(p.group));
-    if (!state.currentPlanId && state.plans[0]) { state.currentPlanId = state.plans[0].id; localStorage.setItem(K_LAST_PLAN, state.currentPlanId); }
-    loadProgressForCurrentPlan();
-    renderDrawer(); renderWorkout(); renderSettingsPlans(); renderSettingsArchive(); renderSettingsTracks(); renderMusicSections(); renderPlaylistSheet();
-    toast(`Uniti: +${addedPlans} schede, +${addedTracks} canzoni, +${addedGoals} obiettivi, +${addedNotes} note, +${addedTechNotes} note tecniche, +${addedMaxLifts} massimali, +${addedCalEntries} eventi calendario.`);
+    if (!data || typeof data !== "object" || Array.isArray(data)) { toast("File non valido."); return; }
+    const preview = buildImportPreview(data);
+    showImportPreview(data, preview);
   };
   reader.readAsText(file);
 }
@@ -2557,17 +4716,29 @@ function registerServiceWorker() {
   }
 }
 
+function initRouting() {
+  const hashView = viewFromHash();
+  if (hashView) {
+    switchView(hashView, true);
+  } else {
+    restoreLastViewOnLoad();
+    if (state.currentView === "workout") renderWorkout();
+    const targetHash = "#/" + state.currentView;
+    try { history.replaceState({ view: state.currentView }, "", targetHash); }
+    catch (e) { location.hash = targetHash; }
+  }
+  syncBottomNav(state.currentView);
+  window.addEventListener("popstate", applyHashRoute);
+  window.addEventListener("hashchange", applyHashRoute);
+}
+
 function init() {
   loadState();
   wireGlobal();
   wireTimer();
-  wirePlayer();
-  renderDrawer();
-  renderWorkout();
-  renderPlaylistSheet();
-  updatePlayerBar();
   registerServiceWorker();
-  restoreLastViewOnLoad();
+  initRouting();
+  renderDrawer();
   wireViewPersistence();
 }
 

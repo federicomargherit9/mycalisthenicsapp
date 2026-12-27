@@ -4,7 +4,7 @@
   "dir": "ltr",
   "name": "MyCalisthenicsApp",
   "short_name": "Calisthenics",
-  "description": "Schede, musica e timer per l'allenamento calisthenics",
+  "description": "Schede, timer, diario e progressi per l'allenamento calisthenics",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

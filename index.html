@@ -5,23 +5,25 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MyCalisthenicsApp</title>
 <meta name="theme-color" content="#14130f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div id="app">
 
   <div class="drawer-overlay" id="drawerOverlay"></div>
-  <nav class="drawer" id="drawer">
+  <nav class="drawer" id="drawer" aria-label="Menu schede e sezioni">
     <div class="drawer-header"><h2>MyCalisthenicsApp</h2></div>
     <div class="nav-tabs" id="navTabs">
       <button class="nav-tab active" data-view="workout">🏋 Allenamento</button>
       <button class="nav-tab" data-view="goals">🎯 Obiettivi</button>
       <button class="nav-tab" data-view="calendar">📅 Calendario</button>
+      <button class="nav-tab" data-view="history">📊 Storico</button>
       <button class="nav-tab" data-view="timer">⏱ Timer</button>
       <button class="nav-tab" data-view="journal">📓 Diario</button>
       <button class="nav-tab" data-view="technotes">🧠 Note tecniche</button>
@@ -36,9 +38,9 @@
 
   <div class="app-main-col">
     <header class="topbar">
-      <button class="icon-btn" id="btnMenu" aria-label="Menu">☰</button>
+      <button class="icon-btn" id="btnMenu" aria-label="Apri menu schede" title="Menu schede">☰</button>
       <div class="brand" id="topbarTitle">MyCalisthenics<span>App</span></div>
-      <button class="icon-btn" id="btnSettings" aria-label="Impostazioni">⚙</button>
+      <button class="icon-btn" id="btnSettings" aria-label="Impostazioni" title="Impostazioni">⚙</button>
     </header>
 
     <main id="view-workout"></main>
@@ -60,9 +62,9 @@
     <main id="view-calendar" class="hidden">
       <div class="settings-header"><h1>Calendario</h1></div>
       <div class="cal-nav">
-        <button class="icon-btn" id="calPrev">←</button>
+        <button class="icon-btn" id="calPrev" aria-label="Mese precedente" title="Mese precedente">←</button>
         <div class="cal-month-label" id="calMonthLabel"></div>
-        <button class="icon-btn" id="calNext">→</button>
+        <button class="icon-btn" id="calNext" aria-label="Mese successivo" title="Mese successivo">→</button>
       </div>
       <div class="cal-grid" id="calGrid"></div>
       <div class="cal-legend">
@@ -73,20 +75,53 @@
         <span><span class="dot" style="background:#c58bf2"></span>Scadenza obiettivo</span>
         <span><span class="dot" style="background:gold"></span>Obiettivo raggiunto</span>
       </div>
+      <div class="settings-section cal-dup-section">
+        <h2>Duplica settimana</h2>
+        <div class="week-dup-row">
+          <button class="icon-mini" id="calDupPrev" aria-label="Settimana precedente" title="Settimana precedente">←</button>
+          <div class="week-dup-label" id="calDupLabel"></div>
+          <button class="icon-mini" id="calDupNext" aria-label="Settimana successiva" title="Settimana successiva">→</button>
+        </div>
+        <button class="btn-add" id="calDuplicateWeek">⧉ Duplica sulla settimana successiva</button>
+      </div>
       <div class="settings-section" style="margin-top:20px;">
         <h2>Prossimi giorni programmati</h2>
         <div id="calUpcomingList"></div>
       </div>
     </main>
 
+    <main id="view-history" class="hidden">
+      <div class="settings-header"><h1>Storico</h1></div>
+      <div class="stats-cards" id="historyStats"></div>
+      <div class="settings-section">
+        <h2>Serie settimanali per pattern</h2>
+        <div id="historyPatternTable" class="pattern-table-wrap"></div>
+        <div class="gen-hint" id="historyPatternHint"></div>
+      </div>
+      <div class="settings-section">
+        <h2>Sessioni</h2>
+        <div id="historyList"></div>
+      </div>
+    </main>
+
     <main id="view-journal" class="hidden">
       <div class="settings-header"><h1>Diario</h1></div>
+      <div class="subview-tabs" role="tablist" aria-label="Diario e note tecniche">
+        <button class="subview-tab active" data-subview="journal" role="tab" aria-selected="true">Diario</button>
+        <button class="subview-tab" data-subview="technotes" role="tab" aria-selected="false">Note tecniche</button>
+      </div>
+      <div id="journalQuick"></div>
+      <div id="journalCharts"></div>
       <button class="btn-add" id="btnAddNote" style="margin-bottom:14px;">+ Nuova nota</button>
       <div id="journalList"></div>
     </main>
 
     <main id="view-technotes" class="hidden">
       <div class="settings-header"><h1>Note tecniche</h1></div>
+      <div class="subview-tabs" role="tablist" aria-label="Diario e note tecniche">
+        <button class="subview-tab" data-subview="journal" role="tab" aria-selected="false">Diario</button>
+        <button class="subview-tab active" data-subview="technotes" role="tab" aria-selected="true">Note tecniche</button>
+      </div>
       <input type="text" id="techNotesSearch" class="search-bar" aria-label="Cerca una nota tecnica per titolo" placeholder="Cerca per titolo...">
       <button class="btn-add" id="btnAddTechNote" style="margin:12px 0 14px;">+ Nota tecnica</button>
       <div id="techNotesList"></div>
@@ -97,7 +132,7 @@
       <button class="btn-add" id="btnAddMaxLift" style="margin-bottom:14px;">+ Nuovo massimale</button>
       <div class="chip-row-wrap">
         <div class="chip-row" id="maxLiftChipRow"></div>
-        <button class="chip-reorder-toggle" id="maxLiftReorderToggle" title="Riordina esercizi">⇄</button>
+        <button class="chip-reorder-toggle" id="maxLiftReorderToggle" title="Riordina esercizi" aria-label="Riordina esercizi">⇄</button>
       </div>
       <div id="maxLiftContent"></div>
     </main>
@@ -122,14 +157,41 @@
           <div class="timer-label-full" id="restTimerLabelFull"></div>
           <div class="timer-display-big restTimerDisplayFull">01:00</div>
           <div class="timer-adjust-row big" id="restTimerAdjustFull">
-            <button data-adj="-15">-15s</button>
-            <button data-adj="-5">-5s</button>
-            <button data-adj="5">+5s</button>
-            <button data-adj="15">+15s</button>
+            <button data-adj="-15" aria-label="Meno 15 secondi">-15s</button>
+            <button data-adj="-5" aria-label="Meno 5 secondi">-5s</button>
+            <button data-adj="5" aria-label="Più 5 secondi">+5s</button>
+            <button data-adj="15" aria-label="Più 15 secondi">+15s</button>
           </div>
           <div class="timer-controls-full">
             <button class="timer-start-btn restTimerStartBtnFull" id="restTimerStartBtnFull">Avvia</button>
             <button class="timer-reset-btn restTimerResetBtnFull" id="restTimerResetBtnFull">Reset</button>
+          </div>
+        </div>
+
+        <div class="timer-panel preset-panel" id="presetPanel">
+          <h3>Preset EMOM / Tabata</h3>
+          <div class="preset-switch">
+            <button type="button" id="presetModeEmom" class="active">EMOM</button>
+            <button type="button" id="presetModeTabata">Tabata</button>
+          </div>
+          <div id="presetConfigEmom" class="preset-config">
+            <div class="field">
+              <label for="emomMinutes">Minuti totali (1 minuto per giro)</label>
+              <input type="number" id="emomMinutes" min="1" max="60" value="10">
+            </div>
+          </div>
+          <div id="presetConfigTabata" class="preset-config hidden">
+            <div class="field-row">
+              <div class="field"><label for="tabataWork">Lavoro (s)</label><input type="number" id="tabataWork" min="5" max="300" value="20"></div>
+              <div class="field"><label for="tabataRest">Recupero (s)</label><input type="number" id="tabataRest" min="1" max="300" value="10"></div>
+              <div class="field"><label for="tabataRounds">Giri</label><input type="number" id="tabataRounds" min="1" max="30" value="8"></div>
+            </div>
+          </div>
+          <div class="preset-display" id="presetDisplay">10:00</div>
+          <div class="preset-status" id="presetStatus">Pronto · 10 minuti EMOM</div>
+          <div class="timer-controls-full">
+            <button type="button" class="timer-start-btn" id="presetStartBtn">Avvia</button>
+            <button type="button" class="timer-reset-btn" id="presetResetBtn">Reset</button>
           </div>
         </div>
       </div>
@@ -139,19 +201,34 @@
       <div class="settings-header"><h1>Impostazioni</h1></div>
 
       <div class="settings-section">
+        <h2>Timer e recupero</h2>
         <div class="toggle-row">
           <div class="r-info">
             <div class="r-title">Auto-avvia recupero</div>
             <div class="r-sub">al termine di serie, esercizio o fase, avvia da solo il timer di recupero</div>
           </div>
-          <button class="toggle-switch" id="autoRestToggle" role="switch" aria-checked="false"><span class="knob"></span></button>
+          <button class="toggle-switch" id="autoRestToggle" role="switch" aria-checked="false" aria-label="Auto-avvia recupero"><span class="knob"></span></button>
         </div>
         <div class="toggle-row">
           <div class="r-info">
             <div class="r-title">Notifica di fine recupero</div>
             <div class="r-sub">avvisa anche a schermo spento o con l'app in background (chiede il permesso una volta)</div>
           </div>
-          <button class="toggle-switch" id="notifyToggle" role="switch" aria-checked="false"><span class="knob"></span></button>
+          <button class="toggle-switch" id="notifyToggle" role="switch" aria-checked="false" aria-label="Notifica di fine recupero"><span class="knob"></span></button>
+        </div>
+        <div class="toggle-row">
+          <div class="r-info">
+            <div class="r-title">Avviso sonoro</div>
+            <div class="r-sub">beep a fine recupero, nei preset e nel 3-2-1 prima di hold e verticale</div>
+          </div>
+          <button class="toggle-switch" id="restSoundToggle" role="switch" aria-checked="true" aria-label="Avviso sonoro"><span class="knob"></span></button>
+        </div>
+        <div class="toggle-row">
+          <div class="r-info">
+            <div class="r-title">Vibrazione</div>
+            <div class="r-sub">vibra a fine recupero e nei passaggi dei preset, se il telefono la supporta</div>
+          </div>
+          <button class="toggle-switch" id="restVibrationToggle" role="switch" aria-checked="true" aria-label="Vibrazione"><span class="knob"></span></button>
         </div>
       </div>
 
@@ -167,86 +244,89 @@
       </div>
 
       <div class="settings-section">
-        <h2>Fasi musicali</h2>
-        <div id="settingsMusicSectionsList"></div>
-        <button class="btn-add" id="btnAddMusicSection">+ Aggiungi fase</button>
-      </div>
-
-      <div class="settings-section">
-        <h2>Playlist</h2>
-        <div id="settingsTracksList"></div>
-        <button class="btn-add" id="btnAddTrack">+ Aggiungi canzone</button>
-      </div>
-
-      <div class="settings-section">
         <h2>Dati</h2>
         <div class="card-row">
           <div class="r-info">
             <div class="r-title">Esporta backup</div>
-            <div class="r-sub">scarica un file con schede, playlist, obiettivi, note e calendario</div>
+            <div class="r-sub">scarica un file con schede, obiettivi, diario, note tecniche, calendario, massimali, progressi e impostazioni</div>
           </div>
-          <button class="icon-mini" id="btnExportBackup">⬇</button>
+          <button class="icon-mini" id="btnExportBackup" title="Esporta backup" aria-label="Esporta backup">⬇</button>
         </div>
+        <div class="backup-status" id="backupStatus"></div>
         <div class="card-row">
           <div class="r-info">
             <div class="r-title">Importa e unisci backup</div>
-            <div class="r-sub">aggiunge i dati di un backup senza cancellare quelli già presenti</div>
+            <div class="r-sub">mostra un'anteprima e aggiunge i dati senza cancellare quelli già presenti</div>
           </div>
-          <button class="icon-mini" id="btnImportBackup">⬆</button>
+          <button class="icon-mini" id="btnImportBackup" title="Importa backup" aria-label="Importa backup">⬆</button>
         </div>
         <input type="file" id="importBackupInput" accept="application/json" style="display:none;">
         <div class="card-row">
           <div class="r-info">
             <div class="r-title">Ripristina schede di esempio</div>
-            <div class="r-sub">non tocca canzoni, obiettivi, diario o calendario</div>
+            <div class="r-sub">non tocca obiettivi, diario o calendario</div>
           </div>
-          <button class="icon-mini" id="btnResetPlans">↺</button>
+          <button class="icon-mini" id="btnResetPlans" title="Ripristina schede di esempio" aria-label="Ripristina schede di esempio">↺</button>
         </div>
       </div>
     </main>
   </div>
 
-  <!-- Floating timer widget -->
-  <div class="timer-widget collapsed" id="timerWidget">
-    <button class="timer-toggle" id="timerToggleBtn">⏱</button>
-    <div class="timer-body">
-      <div class="timer-drag-handle" id="timerDragHandle">⠿</div>
-      <button class="timer-close" id="timerCloseBtn">✕</button>
-      <div class="timer-label" id="timerLabel"></div>
-      <div class="timer-mode-switch">
-        <button id="modeTimerBtn" class="active mode-timer-btn">Timer</button>
-        <button id="modeStopwatchBtn" class="mode-stopwatch-btn">Cronometro</button>
-      </div>
-      <div class="timer-display" id="timerDisplay">01:00</div>
-      <div class="timer-adjust" id="timerAdjustRow">
-        <button data-adj="-15">-15s</button>
-        <button data-adj="-5">-5s</button>
-        <button data-adj="5">+5s</button>
-        <button data-adj="15">+15s</button>
-      </div>
-      <div class="timer-controls">
-        <button class="btn-start" id="timerStartBtn">Avvia</button>
-        <button class="btn-reset" id="timerResetBtn">Reset</button>
+  <!-- Bottom dock: timer pill + bottom navigation sit in their own space, never over content -->
+  <div class="bottom-dock" id="bottomDock">
+    <!-- Timer pill (collapsed = minimal pill with the countdown; tap to expand, ✕ to collapse) -->
+    <div class="timer-widget collapsed" id="timerWidget">
+      <button class="timer-toggle" id="timerToggleBtn" aria-label="Apri il timer" title="Apri il timer">⏱</button>
+      <div class="timer-body">
+        <button class="timer-close" id="timerCloseBtn" aria-label="Riduci il timer a pillola" title="Riduci a pillola">✕</button>
+        <div class="timer-label" id="timerLabel"></div>
+        <div class="timer-mode-switch">
+          <button id="modeTimerBtn" class="active mode-timer-btn">Timer</button>
+          <button id="modeStopwatchBtn" class="mode-stopwatch-btn">Cronometro</button>
+        </div>
+        <div class="timer-display" id="timerDisplay">01:00</div>
+        <div class="timer-adjust" id="timerAdjustRow">
+          <button data-adj="-15" aria-label="Meno 15 secondi">-15s</button>
+          <button data-adj="-5" aria-label="Meno 5 secondi">-5s</button>
+          <button data-adj="5" aria-label="Più 5 secondi">+5s</button>
+          <button data-adj="15" aria-label="Più 15 secondi">+15s</button>
+        </div>
+        <div class="timer-controls">
+          <button class="btn-start" id="timerStartBtn">Avvia</button>
+          <button class="btn-reset" id="timerResetBtn">Reset</button>
+        </div>
       </div>
     </div>
+
+    <!-- Bottom navigation -->
+    <nav class="bottom-nav" id="bottomNav" aria-label="Navigazione principale">
+      <button class="bottom-nav-btn active" data-view="workout" aria-current="page">
+        <span class="bn-ico" aria-hidden="true">🏋</span><span class="bn-label">Allenamento</span>
+      </button>
+      <button class="bottom-nav-btn" data-view="calendar">
+        <span class="bn-ico" aria-hidden="true">📅</span><span class="bn-label">Calendario</span>
+      </button>
+      <button class="bottom-nav-btn" data-view="maxlifts">
+        <span class="bn-ico" aria-hidden="true">🚀</span><span class="bn-label">Massimali</span>
+      </button>
+      <button class="bottom-nav-btn" data-view="journal">
+        <span class="bn-ico" aria-hidden="true">📓</span><span class="bn-label">Diario/Note</span>
+      </button>
+      <button class="bottom-nav-btn" data-view="settings">
+        <span class="bn-ico" aria-hidden="true">⚙</span><span class="bn-label">Impostazioni</span>
+      </button>
+    </nav>
   </div>
 
-  <!-- Bottom player -->
-  <div class="player">
-    <div class="playlist-sheet" id="playlistSheet"></div>
-    <div class="player-bar">
-      <div class="player-note">♪</div>
-      <div class="player-meta">
-        <div class="player-title" id="playerTitle">Nessuna canzone</div>
-        <div class="player-artist" id="playerArtist">—</div>
-      </div>
-      <button class="player-playpause" id="playerPlayPause">▶</button>
-      <button class="player-mini-btn" id="playerRestart" aria-label="Ricomincia">⟲</button>
-      <button class="player-mini-btn" id="playerNext" aria-label="Successiva">⏭</button>
-      <button class="player-expand" id="playerExpand">▲</button>
-    </div>
-  </div>
+</div>
 
+<!-- 3-2-1 prep countdown before holds and vertical holds -->
+<div class="prep-overlay" id="prepOverlay" aria-live="assertive">
+  <div class="prep-card">
+    <div class="prep-label" id="prepLabel"></div>
+    <div class="prep-count" id="prepCount">3</div>
+    <button class="btn-secondary" id="prepCancelBtn">Annulla</button>
+  </div>
 </div>
 
 <!-- Generic bottom sheet for forms -->
@@ -254,19 +334,19 @@
   <div class="sheet" id="sheetContent"></div>
 </div>
 
-<!-- End-of-workout celebration -->
+<!-- End-of-workout summary -->
 <div class="celebration-overlay" id="celebrationOverlay">
   <div class="confetti-field" id="confettiField"></div>
-  <div class="celebration-card">
+  <div class="celebration-card summary-card">
     <div class="celebration-check">✓</div>
-    <h2>Allenamento completato</h2>
+    <h2 id="celebrationTitle">Riepilogo allenamento</h2>
+    <p class="summary-sub" id="summarySub"></p>
+    <div class="summary-scroll" id="summaryBody"></div>
     <p class="celebration-quote" id="celebrationQuote"></p>
     <p class="celebration-author" id="celebrationAuthor"></p>
     <button class="btn-primary" id="celebrationCloseBtn">Chiudi</button>
   </div>
 </div>
-
-<audio id="audioEl" preload="none"></audio>
 
 <script src="js/app.js"></script>
 </body>
