@@ -4,44 +4,85 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>MyCalisthenicsApp</title>
-<meta name="theme-color" content="#14130f">
+<meta name="theme-color" content="#080F1C" id="metaThemeColor">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<link rel="manifest" href="manifest.json">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<link rel="manifest" href="manifest.json" crossorigin="use-credentials">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
+<script>
+  // Set the theme before first paint so the light theme never flashes dark.
+  try { if (localStorage.getItem("mca_theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+
+<!-- Inline icon sprite: one visual language for the whole app, works offline -->
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2.2"/><circle cx="15" cy="12" r="2.2"/><circle cx="8" cy="18" r="2.2"/></symbol>
+  <symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M6.5 7v10M17.5 7v10M3 9.5v5M21 9.5v5M6.5 12h11"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.2"/></symbol>
+  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M3.5 10h17M8 3.5v3M16 3.5v3"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19.5h16M7.5 16v-5M12 16V6.5M16.5 16v-3.5"/></symbol>
+  <symbol id="i-timer" viewBox="0 0 24 24"><circle cx="12" cy="13.5" r="7.5"/><path d="M12 13.5V9.5M9.5 3.5h5"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><rect x="5" y="3.5" width="14" height="17" rx="2"/><path d="M9 3.5v17M12.5 8.5h3.5M12.5 12.5h3.5"/></symbol>
+  <symbol id="i-trend" viewBox="0 0 24 24"><path d="M4 16l5-5 4 3 7-7"/><path d="M15 7h5v5"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3L7 7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
+  <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 5h11l-2.5 4L17 13H6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 20h14"/></symbol>
+  <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4"/><path d="M4 4.5v5h5"/></symbol>
+</svg>
+
 <div id="app">
 
   <div class="drawer-overlay" id="drawerOverlay"></div>
-  <nav class="drawer" id="drawer" aria-label="Menu schede e sezioni">
-    <div class="drawer-header"><h2>MyCalisthenicsApp</h2></div>
-    <div class="nav-tabs" id="navTabs">
-      <button class="nav-tab active" data-view="workout">🏋 Allenamento</button>
-      <button class="nav-tab" data-view="goals">🎯 Obiettivi</button>
-      <button class="nav-tab" data-view="calendar">📅 Calendario</button>
-      <button class="nav-tab" data-view="history">📊 Storico</button>
-      <button class="nav-tab" data-view="timer">⏱ Timer</button>
-      <button class="nav-tab" data-view="journal">📓 Diario</button>
-      <button class="nav-tab" data-view="technotes">🧠 Note tecniche</button>
-      <button class="nav-tab" data-view="maxlifts">🚀 Massimali</button>
-      <button class="nav-tab" data-view="settings">⚙ Impostazioni</button>
+  <nav class="drawer" id="drawer" aria-label="Menu e sezioni">
+    <div class="drawer-header">
+      <h2>MyCalisthenics<span>App</span></h2>
+      <button class="icon-btn drawer-close" id="drawerCloseBtn" aria-label="Chiudi menu" title="Chiudi menu"><svg class="ico"><use href="#i-close"/></svg></button>
     </div>
+    <div class="nav-tabs" id="navTabs">
+      <div class="nav-section-label">Sezioni</div>
+      <button class="nav-tab active" data-view="workout"><svg class="ico"><use href="#i-dumbbell"/></svg><span>Allenamento</span></button>
+      <button class="nav-tab" data-view="goals"><svg class="ico"><use href="#i-target"/></svg><span>Obiettivi</span></button>
+      <button class="nav-tab" data-view="calendar"><svg class="ico"><use href="#i-calendar"/></svg><span>Calendario</span></button>
+      <button class="nav-tab" data-view="history"><svg class="ico"><use href="#i-chart"/></svg><span>Storico</span></button>
+      <button class="nav-tab" data-view="timer"><svg class="ico"><use href="#i-timer"/></svg><span>Timer</span></button>
+      <button class="nav-tab" data-view="journal"><svg class="ico"><use href="#i-book"/></svg><span>Diario e note</span></button>
+      <button class="nav-tab" data-view="maxlifts"><svg class="ico"><use href="#i-trend"/></svg><span>Massimali</span></button>
+      <button class="nav-tab" data-view="settings"><svg class="ico"><use href="#i-sliders"/></svg><span>Impostazioni</span></button>
+    </div>
+    <div class="nav-section-label drawer-plans-label">Schede</div>
     <div class="drawer-list" id="drawerList"></div>
-    <div style="padding:10px;" id="drawerAddPlanWrap">
+    <div class="drawer-footer" id="drawerAddPlanWrap">
       <button class="btn-add" id="drawerAddPlan">+ Nuova scheda</button>
     </div>
   </nav>
 
   <div class="app-main-col">
     <header class="topbar">
-      <button class="icon-btn" id="btnMenu" aria-label="Apri menu schede" title="Menu schede">☰</button>
+      <button class="icon-btn" id="btnMenu" aria-label="Apri menu e sezioni" title="Menu e sezioni"><svg class="ico"><use href="#i-menu"/></svg></button>
       <div class="brand" id="topbarTitle">MyCalisthenics<span>App</span></div>
-      <button class="icon-btn" id="btnSettings" aria-label="Impostazioni" title="Impostazioni">⚙</button>
+      <button class="icon-btn" id="btnSettings" aria-label="Impostazioni" title="Impostazioni"><svg class="ico"><use href="#i-sliders"/></svg></button>
     </header>
+
+    <div class="auto-backup-nudge hidden" id="autoBackupNudge" role="status">
+      <span class="abn-text" id="autoBackupNudgeText">Backup settimanale pronto: autorizza la cartella per salvarlo.</span>
+      <span class="abn-actions">
+        <button type="button" class="abn-save" id="autoBackupNudgeSave">Salva ora</button>
+        <button type="button" class="abn-dismiss" id="autoBackupNudgeDismiss" aria-label="Chiudi avviso backup" title="Chiudi">✕</button>
+      </span>
+    </div>
 
     <main id="view-workout"></main>
 
@@ -68,12 +109,12 @@
       </div>
       <div class="cal-grid" id="calGrid"></div>
       <div class="cal-legend">
-        <span><span class="dot" style="background:#ff4d1c"></span>Allenamento</span>
-        <span><span class="dot" style="background:#7fb069"></span>Cardio</span>
-        <span><span class="dot" style="background:#6b6558"></span>Rest day</span>
-        <span><span class="dot" style="background:#5b8dae"></span>Personalizzato</span>
-        <span><span class="dot" style="background:#c58bf2"></span>Scadenza obiettivo</span>
-        <span><span class="dot" style="background:gold"></span>Obiettivo raggiunto</span>
+        <span><span class="dot dot-plan"></span>Allenamento</span>
+        <span><span class="dot dot-cardio"></span>Cardio</span>
+        <span><span class="dot dot-rest"></span>Rest day</span>
+        <span><span class="dot dot-custom"></span>Personalizzato</span>
+        <span><span class="dot dot-goal"></span>Scadenza obiettivo</span>
+        <span><span class="dot dot-done"></span>Obiettivo raggiunto</span>
       </div>
       <div class="settings-section cal-dup-section">
         <h2>Duplica settimana</h2>
@@ -82,7 +123,7 @@
           <div class="week-dup-label" id="calDupLabel"></div>
           <button class="icon-mini" id="calDupNext" aria-label="Settimana successiva" title="Settimana successiva">→</button>
         </div>
-        <button class="btn-add" id="calDuplicateWeek">⧉ Duplica sulla settimana successiva</button>
+        <button class="btn-add" id="calDuplicateWeek">Duplica sulla settimana successiva</button>
       </div>
       <div class="settings-section" style="margin-top:20px;">
         <h2>Prossimi giorni programmati</h2>
@@ -105,7 +146,7 @@
     </main>
 
     <main id="view-journal" class="hidden">
-      <div class="settings-header"><h1>Diario</h1></div>
+      <div class="settings-header"><h1>Diario e note</h1></div>
       <div class="subview-tabs" role="tablist" aria-label="Diario e note tecniche">
         <button class="subview-tab active" data-subview="journal" role="tab" aria-selected="true">Diario</button>
         <button class="subview-tab" data-subview="technotes" role="tab" aria-selected="false">Note tecniche</button>
@@ -117,12 +158,12 @@
     </main>
 
     <main id="view-technotes" class="hidden">
-      <div class="settings-header"><h1>Note tecniche</h1></div>
+      <div class="settings-header"><h1>Diario e note</h1></div>
       <div class="subview-tabs" role="tablist" aria-label="Diario e note tecniche">
         <button class="subview-tab" data-subview="journal" role="tab" aria-selected="false">Diario</button>
         <button class="subview-tab active" data-subview="technotes" role="tab" aria-selected="true">Note tecniche</button>
       </div>
-      <input type="text" id="techNotesSearch" class="search-bar" aria-label="Cerca una nota tecnica per titolo" placeholder="Cerca per titolo...">
+      <input type="text" id="techNotesSearch" class="search-bar" aria-label="Cerca una nota tecnica per titolo" placeholder="Cerca per titolo…">
       <button class="btn-add" id="btnAddTechNote" style="margin:12px 0 14px;">+ Nota tecnica</button>
       <div id="techNotesList"></div>
     </main>
@@ -148,7 +189,7 @@
           </div>
           <div class="field beep-interval-field">
             <label for="stopwatchBeepInterval">Avviso ogni tot secondi (0 = disattivato)</label>
-            <input type="number" id="stopwatchBeepInterval" min="0" placeholder="es. 60 per un circuito EMOM">
+            <input type="number" id="stopwatchBeepInterval" min="0" inputmode="numeric" placeholder="es. 60 per un circuito EMOM">
           </div>
         </div>
 
@@ -177,14 +218,14 @@
           <div id="presetConfigEmom" class="preset-config">
             <div class="field">
               <label for="emomMinutes">Minuti totali (1 minuto per giro)</label>
-              <input type="number" id="emomMinutes" min="1" max="60" value="10">
+              <input type="number" id="emomMinutes" min="1" max="60" value="10" inputmode="numeric">
             </div>
           </div>
           <div id="presetConfigTabata" class="preset-config hidden">
             <div class="field-row">
-              <div class="field"><label for="tabataWork">Lavoro (s)</label><input type="number" id="tabataWork" min="5" max="300" value="20"></div>
-              <div class="field"><label for="tabataRest">Recupero (s)</label><input type="number" id="tabataRest" min="1" max="300" value="10"></div>
-              <div class="field"><label for="tabataRounds">Giri</label><input type="number" id="tabataRounds" min="1" max="30" value="8"></div>
+              <div class="field"><label for="tabataWork">Lavoro (s)</label><input type="number" id="tabataWork" min="5" max="300" value="20" inputmode="numeric"></div>
+              <div class="field"><label for="tabataRest">Recupero (s)</label><input type="number" id="tabataRest" min="1" max="300" value="10" inputmode="numeric"></div>
+              <div class="field"><label for="tabataRounds">Giri</label><input type="number" id="tabataRounds" min="1" max="30" value="8" inputmode="numeric"></div>
             </div>
           </div>
           <div class="preset-display" id="presetDisplay">10:00</div>
@@ -199,6 +240,22 @@
 
     <main id="view-settings" class="hidden">
       <div class="settings-header"><h1>Impostazioni</h1></div>
+
+      <div class="settings-section">
+        <h2>Aspetto</h2>
+        <div class="theme-picker" role="radiogroup" aria-label="Tema dell'app">
+          <button type="button" class="theme-option" id="themeDarkBtn" role="radio" aria-checked="true" data-theme-option="dark">
+            <span class="theme-swatch theme-swatch-dark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Scuro</strong><small>Blu notte e blu elettrico</small></span>
+            <svg class="ico"><use href="#i-moon"/></svg>
+          </button>
+          <button type="button" class="theme-option" id="themeLightBtn" role="radio" aria-checked="false" data-theme-option="light">
+            <span class="theme-swatch theme-swatch-light" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Chiaro</strong><small>Bianco opaco, blu e giallo</small></span>
+            <svg class="ico"><use href="#i-sun"/></svg>
+          </button>
+        </div>
+      </div>
 
       <div class="settings-section">
         <h2>Timer e recupero</h2>
@@ -233,6 +290,59 @@
       </div>
 
       <div class="settings-section">
+        <h2>Dati</h2>
+        <div class="card-row">
+          <div class="r-info">
+            <div class="r-title">Esporta backup</div>
+            <div class="r-sub">scarica un file con schede, obiettivi, diario, note tecniche, calendario, massimali, progressi e impostazioni</div>
+          </div>
+          <button class="icon-mini" id="btnExportBackup" title="Esporta backup" aria-label="Esporta backup"><svg class="ico"><use href="#i-download"/></svg></button>
+        </div>
+        <div class="backup-status" id="backupStatus"></div>
+        <div class="card-row">
+          <div class="r-info">
+            <div class="r-title">Importa e unisci backup</div>
+            <div class="r-sub">mostra un'anteprima e aggiunge i dati senza cancellare quelli già presenti</div>
+          </div>
+          <button class="icon-mini" id="btnImportBackup" title="Importa backup" aria-label="Importa backup"><svg class="ico"><use href="#i-upload"/></svg></button>
+        </div>
+        <input type="file" id="importBackupInput" accept="application/json" style="display:none;">
+
+        <div class="auto-backup-card" id="autoBackupCard">
+          <div class="toggle-row">
+            <div class="r-info">
+              <div class="r-title">Backup automatico settimanale</div>
+              <div class="r-sub">una volta ogni 7 giorni, all'apertura dell'app, salva un solo file nella cartella scelta e sostituisce quello precedente</div>
+            </div>
+            <button class="toggle-switch" id="autoBackupToggle" role="switch" aria-checked="false" aria-label="Backup automatico settimanale"><span class="knob"></span></button>
+          </div>
+          <div class="auto-backup-row">
+            <div class="r-info">
+              <div class="r-title">Cartella di destinazione</div>
+              <div class="r-sub" id="autoBackupFolder">Nessuna cartella scelta</div>
+            </div>
+            <button type="button" class="btn-secondary btn-compact" id="btnChooseBackupFolder"><svg class="ico"><use href="#i-folder"/></svg><span>Scegli</span></button>
+          </div>
+          <div class="auto-backup-row">
+            <div class="r-info">
+              <div class="r-title">Stato</div>
+              <div class="r-sub" id="autoBackupStatus">Disattivato.</div>
+            </div>
+            <button type="button" class="btn-secondary btn-compact" id="btnAutoBackupNow"><svg class="ico"><use href="#i-restore"/></svg><span>Esegui ora</span></button>
+          </div>
+          <div class="gen-hint" id="autoBackupHint"></div>
+        </div>
+
+        <div class="card-row">
+          <div class="r-info">
+            <div class="r-title">Ripristina schede di esempio</div>
+            <div class="r-sub">non tocca obiettivi, diario o calendario</div>
+          </div>
+          <button class="icon-mini" id="btnResetPlans" title="Ripristina schede di esempio" aria-label="Ripristina schede di esempio"><svg class="ico"><use href="#i-restore"/></svg></button>
+        </div>
+      </div>
+
+      <div class="settings-section">
         <h2>Schede di allenamento</h2>
         <div id="settingsPlansList"></div>
         <button class="btn-add" id="btnAddPlanSettings">+ Aggiungi scheda</button>
@@ -242,80 +352,34 @@
         <h2>Archivio</h2>
         <div id="settingsArchiveList"></div>
       </div>
-
-      <div class="settings-section">
-        <h2>Dati</h2>
-        <div class="card-row">
-          <div class="r-info">
-            <div class="r-title">Esporta backup</div>
-            <div class="r-sub">scarica un file con schede, obiettivi, diario, note tecniche, calendario, massimali, progressi e impostazioni</div>
-          </div>
-          <button class="icon-mini" id="btnExportBackup" title="Esporta backup" aria-label="Esporta backup">⬇</button>
-        </div>
-        <div class="backup-status" id="backupStatus"></div>
-        <div class="card-row">
-          <div class="r-info">
-            <div class="r-title">Importa e unisci backup</div>
-            <div class="r-sub">mostra un'anteprima e aggiunge i dati senza cancellare quelli già presenti</div>
-          </div>
-          <button class="icon-mini" id="btnImportBackup" title="Importa backup" aria-label="Importa backup">⬆</button>
-        </div>
-        <input type="file" id="importBackupInput" accept="application/json" style="display:none;">
-        <div class="card-row">
-          <div class="r-info">
-            <div class="r-title">Ripristina schede di esempio</div>
-            <div class="r-sub">non tocca obiettivi, diario o calendario</div>
-          </div>
-          <button class="icon-mini" id="btnResetPlans" title="Ripristina schede di esempio" aria-label="Ripristina schede di esempio">↺</button>
-        </div>
-      </div>
     </main>
   </div>
 
-  <!-- Bottom dock: timer pill + bottom navigation sit in their own space, never over content -->
-  <div class="bottom-dock" id="bottomDock">
-    <!-- Timer pill (collapsed = minimal pill with the countdown; tap to expand, ✕ to collapse) -->
-    <div class="timer-widget collapsed" id="timerWidget">
-      <button class="timer-toggle" id="timerToggleBtn" aria-label="Apri il timer" title="Apri il timer">⏱</button>
-      <div class="timer-body">
-        <button class="timer-close" id="timerCloseBtn" aria-label="Riduci il timer a pillola" title="Riduci a pillola">✕</button>
+  <!-- Floating, draggable timer / stopwatch widget -->
+  <div class="timer-widget collapsed" id="timerWidget" role="region" aria-label="Timer e cronometro">
+    <button class="timer-toggle" id="timerToggleBtn" aria-label="Apri il timer" title="Apri il timer">⏱ 01:00</button>
+    <div class="timer-body">
+      <div class="timer-head">
+        <span class="timer-grip" id="timerDragHandle" title="Trascina per spostare" aria-hidden="true">⠿</span>
         <div class="timer-label" id="timerLabel"></div>
-        <div class="timer-mode-switch">
-          <button id="modeTimerBtn" class="active mode-timer-btn">Timer</button>
-          <button id="modeStopwatchBtn" class="mode-stopwatch-btn">Cronometro</button>
-        </div>
-        <div class="timer-display" id="timerDisplay">01:00</div>
-        <div class="timer-adjust" id="timerAdjustRow">
-          <button data-adj="-15" aria-label="Meno 15 secondi">-15s</button>
-          <button data-adj="-5" aria-label="Meno 5 secondi">-5s</button>
-          <button data-adj="5" aria-label="Più 5 secondi">+5s</button>
-          <button data-adj="15" aria-label="Più 15 secondi">+15s</button>
-        </div>
-        <div class="timer-controls">
-          <button class="btn-start" id="timerStartBtn">Avvia</button>
-          <button class="btn-reset" id="timerResetBtn">Reset</button>
-        </div>
+        <button class="timer-close" id="timerCloseBtn" aria-label="Riduci il timer a pillola" title="Riduci a pillola">✕</button>
+      </div>
+      <div class="timer-mode-switch">
+        <button type="button" id="modeTimerBtn" class="active mode-timer-btn">Timer</button>
+        <button type="button" id="modeStopwatchBtn" class="mode-stopwatch-btn">Cronometro</button>
+      </div>
+      <div class="timer-display" id="timerDisplay">01:00</div>
+      <div class="timer-adjust" id="timerAdjustRow">
+        <button data-adj="-15" aria-label="Meno 15 secondi">-15s</button>
+        <button data-adj="-5" aria-label="Meno 5 secondi">-5s</button>
+        <button data-adj="5" aria-label="Più 5 secondi">+5s</button>
+        <button data-adj="15" aria-label="Più 15 secondi">+15s</button>
+      </div>
+      <div class="timer-controls">
+        <button class="btn-start" id="timerStartBtn">Avvia</button>
+        <button class="btn-reset" id="timerResetBtn">Reset</button>
       </div>
     </div>
-
-    <!-- Bottom navigation -->
-    <nav class="bottom-nav" id="bottomNav" aria-label="Navigazione principale">
-      <button class="bottom-nav-btn active" data-view="workout" aria-current="page">
-        <span class="bn-ico" aria-hidden="true">🏋</span><span class="bn-label">Allenamento</span>
-      </button>
-      <button class="bottom-nav-btn" data-view="calendar">
-        <span class="bn-ico" aria-hidden="true">📅</span><span class="bn-label">Calendario</span>
-      </button>
-      <button class="bottom-nav-btn" data-view="maxlifts">
-        <span class="bn-ico" aria-hidden="true">🚀</span><span class="bn-label">Massimali</span>
-      </button>
-      <button class="bottom-nav-btn" data-view="journal">
-        <span class="bn-ico" aria-hidden="true">📓</span><span class="bn-label">Diario/Note</span>
-      </button>
-      <button class="bottom-nav-btn" data-view="settings">
-        <span class="bn-ico" aria-hidden="true">⚙</span><span class="bn-label">Impostazioni</span>
-      </button>
-    </nav>
   </div>
 
 </div>
