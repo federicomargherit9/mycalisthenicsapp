@@ -12,8 +12,8 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script>
-  // Set the theme before first paint so the light theme never flashes dark.
-  try { if (localStorage.getItem("mca_theme") === "light") document.documentElement.dataset.theme = "light"; } catch (e) {}
+  // Set the theme before first paint so the light/red theme never flashes dark.
+  try { var t = localStorage.getItem("mca_theme"); if (t === "light" || t === "red") document.documentElement.dataset.theme = t; } catch (e) {}
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -36,6 +36,7 @@
   <symbol id="i-trend" viewBox="0 0 24 24"><path d="M4 16l5-5 4 3 7-7"/><path d="M15 7h5v5"/></symbol>
   <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2.5V5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3L7 7M17 17l1.7 1.7M18.7 5.3L17 7M7 17l-1.7 1.7"/></symbol>
   <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4 8.5 8.5 0 1 0 20 14.5z"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c.5 2.7 4.5 4.6 4.5 9a4.5 4.5 0 0 1-9 0c0-1.7.8-3 1.7-4.1.1 1.1.6 1.9 1.3 2.4C10.3 7.6 10.9 5 12 3z"/><path d="M12 13.4c.8.6 1.3 1.2 1.3 2.1a1.3 1.3 0 0 1-2.6 0c0-.9.5-1.5 1.3-2.1z"/></symbol>
   <symbol id="i-flag" viewBox="0 0 24 24"><path d="M6 21V4M6 5h11l-2.5 4L17 13H6"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/></symbol>
@@ -253,6 +254,11 @@
             <span class="theme-swatch theme-swatch-light" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
             <span class="theme-option-text"><strong>Chiaro</strong><small>Bianco opaco, blu e giallo</small></span>
             <svg class="ico"><use href="#i-sun"/></svg>
+          </button>
+          <button type="button" class="theme-option" id="themeRedBtn" role="radio" aria-checked="false" data-theme-option="red">
+            <span class="theme-swatch theme-swatch-red" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Rosso</strong><small>Nero caldo e rosso</small></span>
+            <svg class="ico"><use href="#i-flame"/></svg>
           </button>
         </div>
       </div>
