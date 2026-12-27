@@ -340,16 +340,18 @@ function todayIso() {
 }
 
 /* =========================================================
-   THEME — dark (default) and light
+   THEME — dark blue (default), light and red
    Colors live in CSS variables; charts read them at render time.
    ========================================================= */
-function getTheme() { return localStorage.getItem(K_THEME) === "light" ? "light" : "dark"; }
+const THEME_META_COLORS = { dark: "#080F1C", light: "#EFF1F4", red: "#14130F" };
+function normalizeTheme(theme) { return theme === "light" || theme === "red" ? theme : "dark"; }
+function getTheme() { return normalizeTheme(localStorage.getItem(K_THEME)); }
 function applyTheme(theme) {
-  const t = theme === "light" ? "light" : "dark";
-  if (t === "light") document.documentElement.dataset.theme = "light";
-  else delete document.documentElement.dataset.theme;
+  const t = normalizeTheme(theme);
+  if (t === "dark") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = t;
   const meta = $("#metaThemeColor") || document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", t === "light" ? "#EFF1F4" : "#080F1C");
+  if (meta) meta.setAttribute("content", THEME_META_COLORS[t]);
 }
 function syncThemeUI() {
   const t = getTheme();
@@ -361,7 +363,7 @@ function syncThemeUI() {
   });
 }
 function setTheme(theme) {
-  const t = theme === "light" ? "light" : "dark";
+  const t = normalizeTheme(theme);
   localStorage.setItem(K_THEME, t);
   applyTheme(t);
   syncThemeUI();
@@ -2406,32 +2408,70 @@ function restorePresetState() {
 /* ---- floating, draggable timer widget ---- */
 const K_TIMER_POS = "mca_timer_widget_pos";
 const TIMER_WIDGET_EXPANDED_W = 252;
+const TIMER_WIDGET_EDGE = 10; // distance from the screen edge when the pill is docked
 let timerWidgetSuppressClick = false;
 function clampWidgetPosition() {
   const w = $("#timerWidget");
   if (!w) return;
-  if (!w.style.left || w.style.left === "auto") return;
+  // Default CSS position (no inline coordinates): nothing to clamp.
+  if (!w.style.top && (!w.style.left || w.style.left === "auto")) return;
   const rect = w.getBoundingClientRect();
-  const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
   const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
-  const left = Math.min(Math.max(8, parseFloat(w.style.left) || 8), maxLeft);
-  const top = Math.min(Math.max(8, parseFloat(w.style.top) || 8), maxTop);
-  w.style.left = left + "px"; w.style.top = top + "px";
+  if (w.style.top) w.style.top = Math.min(Math.max(8, parseFloat(w.style.top) || rect.top), maxTop) + "px";
+  if (w.style.left && w.style.left !== "auto") {
+    const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+    w.style.left = Math.min(Math.max(8, parseFloat(w.style.left) || 8), maxLeft) + "px";
+  }
+}
+// Once closed the pill sits against the nearest screen edge (left or right), not in the
+// middle of the page where it could cover buttons. The side is kept via style.right or
+// style.left, so it stays docked when the window is resized.
+function dockCollapsedWidget(preferSide) {
+  const w = $("#timerWidget");
+  if (!w || !w.classList.contains("collapsed")) return;
+  const rect = w.getBoundingClientRect();
+  const top = Math.min(Math.max(8, parseFloat(w.style.top) || rect.top), Math.max(8, window.innerHeight - 48 - 8));
+  let toLeft = false;
+  if (preferSide === "left" || preferSide === "right") {
+    toLeft = preferSide === "left";
+  } else if (w.style.left && w.style.left !== "auto") {
+    const leftNow = parseFloat(w.style.left) || rect.left;
+    toLeft = leftNow + rect.width / 2 < window.innerWidth / 2;
+  }
+  w.style.bottom = "auto";
+  w.style.top = top + "px";
+  if (toLeft) { w.style.left = TIMER_WIDGET_EDGE + "px"; w.style.right = "auto"; }
+  else { w.style.left = "auto"; w.style.right = TIMER_WIDGET_EDGE + "px"; }
+  saveWidgetPosition();
 }
 function restoreWidgetPosition() {
   const w = $("#timerWidget");
   if (!w) return;
   const saved = JSON.parse(localStorage.getItem(K_TIMER_POS) || "null");
-  if (!saved || typeof saved.left !== "number" || typeof saved.top !== "number") return;
-  w.style.right = "auto"; w.style.bottom = "auto";
-  w.style.left = saved.left + "px"; w.style.top = saved.top + "px";
-  requestAnimationFrame(clampWidgetPosition);
+  if (!saved || typeof saved.top !== "number") return;
+  w.style.bottom = "auto";
+  w.style.top = saved.top + "px";
+  if (saved.side === "right") {
+    w.style.left = "auto"; w.style.right = TIMER_WIDGET_EDGE + "px";
+  } else if (typeof saved.left === "number") {
+    w.style.right = "auto"; w.style.left = saved.left + "px";
+  }
+  requestAnimationFrame(() => {
+    if (w.classList.contains("collapsed")) dockCollapsedWidget();
+    else clampWidgetPosition();
+  });
 }
 function saveWidgetPosition() {
   const w = $("#timerWidget");
-  if (!w || !w.style.left || w.style.left === "auto") return;
+  if (!w) return;
   const rect = w.getBoundingClientRect();
-  localStorage.setItem(K_TIMER_POS, JSON.stringify({ left: Math.round(rect.left), top: Math.round(rect.top) }));
+  if (!w.style.left || w.style.left === "auto") {
+    if (!w.style.right || w.style.right === "auto") return;
+    localStorage.setItem(K_TIMER_POS, JSON.stringify({ side: "right", top: Math.round(rect.top) }));
+    return;
+  }
+  const side = rect.left + rect.width / 2 < window.innerWidth / 2 ? "left" : "right";
+  localStorage.setItem(K_TIMER_POS, JSON.stringify({ side, left: Math.round(rect.left), top: Math.round(rect.top) }));
 }
 function expandTimerWidget() {
   // Every time you re-open the widget, default back to the Timer tab —
@@ -2450,7 +2490,12 @@ function expandTimerWidget() {
 }
 function collapseTimerWidget() {
   const w = $("#timerWidget");
+  // Pick the side from the open card, before it shrinks to the pill: the pill's own
+  // centre can sit on the other half even when the card was clearly on one side.
+  const before = w.getBoundingClientRect();
+  const side = before.left + before.width / 2 < window.innerWidth / 2 ? "left" : "right";
   w.classList.remove("expanded"); w.classList.add("collapsed");
+  dockCollapsedWidget(side);
   setTimeout(clampWidgetPosition, 280);
 }
 function wireWidgetDrag() {
@@ -2479,7 +2524,8 @@ function wireWidgetDrag() {
     if (!dragging) return;
     dragging = false;
     if (moved) {
-      saveWidgetPosition();
+      // A dragged pill snaps back to the nearest side; the open card stays where it was left.
+      if (w.classList.contains("collapsed")) dockCollapsedWidget(); else saveWidgetPosition();
       timerWidgetSuppressClick = true;
       setTimeout(() => { timerWidgetSuppressClick = false; }, 80);
     }
@@ -2493,7 +2539,9 @@ function wireWidgetDrag() {
   };
   bind($("#timerToggleBtn"));
   bind($("#timerDragHandle"));
-  window.addEventListener("resize", clampWidgetPosition);
+  window.addEventListener("resize", () => {
+    if (w.classList.contains("collapsed")) dockCollapsedWidget(); else clampWidgetPosition();
+  });
   w.addEventListener("transitionend", clampWidgetPosition);
 }
 function wireTimer() {
