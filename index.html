@@ -50,6 +50,7 @@
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-link" viewBox="0 0 24 24"><path d="M10.5 13.5a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7l-1.6 1.6"/><path d="M13.5 10.5a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7l1.6-1.6"/></symbol>
   <symbol id="i-bell-off" viewBox="0 0 24 24"><path d="M10.3 21a2 2 0 0 0 3.4 0"/><path d="M17 17H4a1 1 0 0 1-.7-1.7C4 14.3 6 12.3 6 8c0-.7.1-1.3.3-2"/><path d="M8.7 3a6 6 0 0 1 9.3 5c0 2.7.7 4.7 1.5 6.2"/><path d="M2 2l20 20"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></symbol>
 </svg>
 
 <div id="app">
@@ -154,6 +155,14 @@
     <main id="view-history" class="hidden">
       <div class="settings-header"><h1>Storico</h1></div>
       <div class="stats-cards" id="historyStats"></div>
+      <div class="history-share-row">
+        <button type="button" class="btn-secondary btn-compact" id="btnShareProgress"><svg class="ico" aria-hidden="true"><use href="#i-share"/></svg><span>Condividi i progressi</span></button>
+      </div>
+      <div class="settings-section">
+        <h2>Progressi per esercizio</h2>
+        <div id="historyExerciseList" class="ex-progress-list"></div>
+        <div class="gen-hint" id="historyExerciseHint">Tocca un esercizio per vedere ultima volta, record personali, grafico e sessioni collegate.</div>
+      </div>
       <div class="settings-section">
         <h2>Serie settimanali per pattern</h2>
         <div id="historyPatternTable" class="pattern-table-wrap"></div>
@@ -527,6 +536,13 @@
             <div class="r-sub">incolla il link di una scheda ricevuta: l'app lo legge e aggiunge la scheda</div>
           </div>
           <button class="icon-mini" id="btnReadShareLink" title="Leggi un link di condivisione" aria-label="Leggi un link di condivisione"><svg class="ico"><use href="#i-link"/></svg></button>
+        </div>
+        <div class="card-row">
+          <div class="r-info">
+            <div class="r-title">Condividi i progressi</div>
+            <div class="r-sub">crea un'immagine con sessioni, serie per pattern, streak e record recenti</div>
+          </div>
+          <button class="icon-mini" id="btnShareProgressSettings" title="Condividi i progressi" aria-label="Condividi i progressi"><svg class="ico"><use href="#i-share"/></svg></button>
         </div>
 
         <div class="auto-backup-card" id="autoBackupCard">

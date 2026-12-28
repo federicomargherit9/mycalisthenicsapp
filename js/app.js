@@ -148,7 +148,7 @@ function loadState() {
   });
 
   state.journal = JSON.parse(localStorage.getItem(K_JOURNAL) || "[]");
-  state.journal.forEach((n, i) => { if (!n.createdAt) n.createdAt = i; });
+  state.journal.forEach((n, i) => { if (!n.createdAt) n.createdAt = i; if (n.photos !== undefined) { const ph = sanitizePhotos(n.photos); if (ph.length) n.photos = ph; else delete n.photos; } });
   state.techNotes = JSON.parse(localStorage.getItem(K_TECH_NOTES) || "[]");
   state.maxLifts = JSON.parse(localStorage.getItem(K_MAX_LIFTS) || "[]");
   state.maxLifts.forEach((e, i) => { if (!e.createdAt) e.createdAt = i; if (e.unit === undefined) e.unit = ""; if (e.note === undefined) e.note = ""; });
@@ -179,7 +179,10 @@ function savePlans() { localStorage.setItem(K_PLANS, JSON.stringify(state.plans)
 function saveWeeklySchedule() { localStorage.setItem(K_WEEKLY_SCHEDULE, JSON.stringify(sanitizeWeeklySchedule(state.weeklySchedule))); }
 function saveGoals() { localStorage.setItem(K_GOALS, JSON.stringify(state.goals)); }
 function saveCalendar() { localStorage.setItem(K_CALENDAR, JSON.stringify(state.calendar)); onCalendarChangedForReminders(); }
-function saveJournal() { localStorage.setItem(K_JOURNAL, JSON.stringify(state.journal)); }
+function saveJournal() {
+  try { localStorage.setItem(K_JOURNAL, JSON.stringify(state.journal)); return true; }
+  catch (e) { return false; }
+}
 function saveTechNotes() { localStorage.setItem(K_TECH_NOTES, JSON.stringify(state.techNotes)); }
 function saveExerciseHistory() { localStorage.setItem(K_EXERCISE_HISTORY, JSON.stringify(state.exerciseHistory)); }
 function saveSessions() { localStorage.setItem(K_SESSIONS, JSON.stringify(state.sessions)); }
@@ -777,6 +780,7 @@ function openSetEditor(plan, phase, ex, exIdxInPhase, setIndex, existingLog, isL
     const done = Math.max(0, Math.min(ex.sets, cur));
     const logsBefore = snapshotSetsLog(ex.id);
     const baseLogs = ensureSetLogsCover(ex, done, logsBefore);
+    const recBefore = exerciseRecordBefore(ex, baseLogs);
     if (isLogged) {
       pushUndoAction(ex.id, cur, logsBefore);
       const newLogs = baseLogs.slice();
@@ -807,7 +811,10 @@ function openSetEditor(plan, phase, ex, exIdxInPhase, setIndex, existingLog, isL
     maybeCelebrate(plan);
     maybeAutoStartRestAfterSet(ex, phase, exIdxInPhase, nowDone);
     const progShown = nowDone ? maybeSuggestProgression(plan, ex) === true : false;
-    if (!progShown) checkMaxLiftAfterSet(ex, values);
+    if (!progShown) {
+      const prShown = checkMaxLiftAfterSet(ex, values) === true;
+      if (!prShown) checkExerciseRecordAfterSet(ex, values, recBefore);
+    }
   });
   actions.appendChild(cancelBtn); actions.appendChild(saveBtn); content.appendChild(actions);
   openSheet();
@@ -1001,6 +1008,8 @@ function renderWorkout() {
   titleBlock.appendChild(toolbar);
   main.appendChild(titleBlock);
   if (!focusOn) {
+    const backupBanner = buildBackupReminderBanner();
+    if (backupBanner) main.appendChild(backupBanner);
     const todayBanner = buildTodayPlanBanner(plan);
     if (todayBanner) main.appendChild(todayBanner);
   }
@@ -1115,6 +1124,21 @@ function renderWorkout() {
         notesBtn.addEventListener("click", (e) => { e.stopPropagation(); openExerciseTechNotes(ex, linkedNotes); });
         info.appendChild(notesBtn);
       }
+      const videoUrl = safeVideoUrl(ex.videoUrl);
+      if (videoUrl) {
+        const videoBtn = el("a", "tech-note-btn video-link-btn", "▶ Video");
+        videoBtn.href = videoUrl;
+        videoBtn.target = "_blank";
+        videoBtn.rel = "noopener noreferrer";
+        videoBtn.setAttribute("aria-label", `Apri il video di ${ex.name}`);
+        videoBtn.addEventListener("click", (e) => e.stopPropagation());
+        info.appendChild(videoBtn);
+      }
+      const progressBtn = el("button", "tech-note-btn progress-btn", "Progressi");
+      progressBtn.type = "button";
+      progressBtn.setAttribute("aria-label", `Apri i progressi di ${ex.name}`);
+      progressBtn.addEventListener("click", (e) => { e.stopPropagation(); openExerciseProgress(ex.name); });
+      info.appendChild(progressBtn);
 
       if (ex.restSeconds) {
         const chip = el("button", "rest-chip", "⏱ " + fmtRest(ex.restSeconds) + " tra le serie");
@@ -1143,6 +1167,7 @@ function renderWorkout() {
         }
         const doneCount = Math.max(0, Math.min(ex.sets, cur));
         const baseLogs = ensureSetLogsCover(ex, doneCount, logsBefore);
+        const recBefore = exerciseRecordBefore(ex, baseLogs);
         const setIndex = doneCount;
         const values = buildDefaultSetValues(ex, setIndex, baseLogs);
         markSessionStarted(plan);
@@ -1159,7 +1184,10 @@ function renderWorkout() {
         maybeCelebrate(plan);
         maybeAutoStartRestAfterSet(ex, phase, exIdxInPhase, nowDone);
         const progShown = nowDone ? maybeSuggestProgression(plan, ex) === true : false;
-        if (!progShown) checkMaxLiftAfterSet(ex, values);
+        if (!progShown) {
+          const prShown = checkMaxLiftAfterSet(ex, values) === true;
+          if (!prShown) checkExerciseRecordAfterSet(ex, values, recBefore);
+        }
       });
       row.appendChild(check);
 
@@ -1975,6 +2003,7 @@ function renderHistory() {
   addCard("Sessioni · ultime 4 settimane", recent.length, sessions.length === 1 ? "1 sessione in totale" : sessions.length + " sessioni in totale");
   addCard("Serie per pattern · 4 settimane", totalPatternSets);
   addCard("Streak settimanale", streak, "settimane di fila con almeno 2 sessioni");
+  renderExerciseProgressList();
 
   const tableWrap = $("#historyPatternTable");
   tableWrap.innerHTML = "";
@@ -3004,8 +3033,50 @@ function buildCircuitEditor(circuit, exBlock, nameCatalog) {
   noteF.appendChild(noteI); exBlock.appendChild(noteF);
 }
 
-/* Names already used in plans, circuits, max lifts and history: offered as
-   suggestions when adding an exercise, with their usual pattern and rests. */
+/* Built-in calisthenics library: common exercises with their usual pattern,
+   sets, reps and rests. It feeds the name suggestions in the plan editor, so
+   a new exercise gets sensible values the first time it is typed. */
+const EXERCISE_LIBRARY = [
+  { name: "Piegamenti", pattern: "push", sets: 4, reps: "8-12 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Piegamenti sulle ginocchia", pattern: "push", sets: 3, reps: "10-12 rip.", restSeconds: 60, restAfter: 30 },
+  { name: "Piegamenti diamante", pattern: "push", sets: 3, reps: "6-10 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Piegamenti archer", pattern: "push", sets: 3, reps: "5-8 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Pike push-up", pattern: "push", sets: 4, reps: "6-10 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "HSPU", pattern: "push", sets: 4, reps: "3-5 rip.", restSeconds: 150, restAfter: 60 },
+  { name: "HSPU negative", pattern: "push", sets: 4, reps: "3-5 rip.", restSeconds: 150, restAfter: 60 },
+  { name: "Dip", pattern: "push", sets: 4, reps: "8-12 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Trazioni", pattern: "pull", sets: 4, reps: "6-10 rip.", restSeconds: 120, restAfter: 60 },
+  { name: "Trazioni presa supina", pattern: "pull", sets: 4, reps: "6-10 rip.", restSeconds: 120, restAfter: 60 },
+  { name: "Trazioni australiane", pattern: "pull", sets: 4, reps: "8-12 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Trazioni zavorrate", pattern: "pull", sets: 4, reps: "4-6 rip.", restSeconds: 150, restAfter: 60 },
+  { name: "Muscle-up", pattern: "pull", sets: 3, reps: "1-3 rip.", restSeconds: 180, restAfter: 60 },
+  { name: "Verticale al muro", pattern: "skill", sets: 3, reps: "20-40s", restSeconds: 90, restAfter: 60 },
+  { name: "Verticale pancia al muro", pattern: "skill", sets: 3, reps: "20-30s", restSeconds: 60, restAfter: 30 },
+  { name: "Verticale libera", pattern: "skill", sets: 4, reps: "10-20s", restSeconds: 90, restAfter: 60 },
+  { name: "90° hold", pattern: "skill", sets: 5, reps: "5-10s", restSeconds: 120, restAfter: 60 },
+  { name: "L-sit", pattern: "skill", sets: 4, reps: "10-20s", restSeconds: 90, restAfter: 30 },
+  { name: "Tuck front lever", pattern: "skill", sets: 4, reps: "8-15s", restSeconds: 90, restAfter: 30 },
+  { name: "Tuck back lever", pattern: "skill", sets: 4, reps: "10-15s", restSeconds: 90, restAfter: 30 },
+  { name: "Tuck planche", pattern: "skill", sets: 4, reps: "5-10s", restSeconds: 120, restAfter: 30 },
+  { name: "Front lever", pattern: "skill", sets: 3, reps: "5-10s", restSeconds: 120, restAfter: 30 },
+  { name: "Back lever", pattern: "skill", sets: 3, reps: "10-15s", restSeconds: 120, restAfter: 30 },
+  { name: "Squat", pattern: "legs", sets: 4, reps: "12-20 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Pistol squat", pattern: "legs", sets: 3, reps: "5-8 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Affondi", pattern: "legs", sets: 3, reps: "10 per lato", restSeconds: 60, restAfter: 30 },
+  { name: "Bulgarian split squat", pattern: "legs", sets: 3, reps: "8-12 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Nordic curl", pattern: "legs", sets: 3, reps: "5-8 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Calf raise", pattern: "legs", sets: 4, reps: "15-20 rip.", restSeconds: 45, restAfter: 20 },
+  { name: "Plank", pattern: "core", sets: 3, reps: "30-60s", restSeconds: 60, restAfter: 30 },
+  { name: "Hollow hold", pattern: "core", sets: 3, reps: "20-40s", restSeconds: 60, restAfter: 30 },
+  { name: "Leg raise alla sbarra", pattern: "core", sets: 3, reps: "8-12 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Russian Twist", pattern: "core", sets: 3, reps: "20 rip.", restSeconds: 45, restAfter: 30 },
+  { name: "Dragon flag", pattern: "core", sets: 3, reps: "3-6 rip.", restSeconds: 90, restAfter: 30 },
+  { name: "Mountain climber", pattern: "core", sets: 3, reps: "30s", restSeconds: 30, restAfter: 20 },
+  { name: "Burpees", pattern: "core", sets: 3, reps: "10 rip.", restSeconds: 60, restAfter: 30 }
+];
+/* Names from the built-in library plus the ones already used in plans,
+   circuits, max lifts and history: offered as suggestions when adding an
+   exercise, with their usual pattern and rests. */
 function exerciseCatalog() {
   const map = new Map();
   const consider = (name, tpl) => {
@@ -3021,6 +3092,16 @@ function exerciseCatalog() {
     if (cur.restAfter === null && typeof t.restAfter === "number" && !isNaN(t.restAfter)) cur.restAfter = t.restAfter;
     map.set(key, cur);
   };
+  EXERCISE_LIBRARY.forEach(item => {
+    const key = exerciseHistoryKey(item.name);
+    if (!key) return;
+    map.set(key, {
+      name: item.name, count: 0, pattern: item.pattern || "", sets: item.sets || null,
+      reps: item.reps || "",
+      restSeconds: typeof item.restSeconds === "number" ? item.restSeconds : null,
+      restAfter: typeof item.restAfter === "number" ? item.restAfter : null
+    });
+  });
   (state.plans || []).forEach(p => (p.phases || []).forEach(ph => (ph.exercises || []).forEach(ex => {
     if (!ex || ex.type === "circuit") return;
     consider(ex.name, {
@@ -3341,6 +3422,16 @@ function openPlanForm(planId) {
           tnBlock.appendChild(el("div", "gen-hint", "Tocca i titoli da mostrare durante l'allenamento con il pulsante Note tecniche sull'esercizio."));
         }
         exBlock.appendChild(tnBlock);
+
+        const vdBlock = el("div", "subblock");
+        vdBlock.style.background = "var(--surface-2)";
+        vdBlock.appendChild(el("div", "subblock-header", "<span>VIDEO DELL'ESERCIZIO (OPZIONALE)</span>"));
+        const vdF = el("div", "field", "<label>Link video (YouTube, Vimeo, …)</label>");
+        const vdI = el("input"); vdI.type = "url"; vdI.inputMode = "url"; vdI.autocomplete = "off"; vdI.spellcheck = false; vdI.placeholder = "https://…"; vdI.value = ex.videoUrl || "";
+        vdI.addEventListener("input", () => { const v = vdI.value.trim(); if (v) ex.videoUrl = v; else delete ex.videoUrl; });
+        vdF.appendChild(vdI); vdBlock.appendChild(vdF);
+        vdBlock.appendChild(el("div", "gen-hint", "Con un link, durante l'allenamento compare il pulsante Video sull'esercizio e apre il video in una nuova scheda."));
+        exBlock.appendChild(vdBlock);
 
         const row2 = el("div", "field-row");
         const restF = el("div", "field", "<label>Recupero tra serie (s)</label>");
@@ -4152,6 +4243,81 @@ function openCalendarEntryEdit(dateStr, entryId) {
 /* =========================================================
    JOURNAL
    ========================================================= */
+/* =========================================================
+   JOURNAL PHOTOS — resized and compressed on the device, stored as
+   JPEG data URLs inside the note. Max 3 per note; backups carry them.
+   ========================================================= */
+const MAX_NOTE_PHOTOS = 3;
+function sanitizePhotos(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(p => p && typeof p === "object" && typeof p.dataUrl === "string" && /^data:image\//.test(p.dataUrl))
+    .slice(0, MAX_NOTE_PHOTOS)
+    .map(p => ({ id: p.id || uid("ph"), dataUrl: p.dataUrl, w: Number(p.w) || 0, h: Number(p.h) || 0 }));
+}
+function loadPhotoFile(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => { try { URL.revokeObjectURL(url); } catch (e) {} resolve(img); };
+    img.onerror = () => { try { URL.revokeObjectURL(url); } catch (e) {} reject(new Error("Immagine non valida")); };
+    img.src = url;
+  });
+}
+async function compressPhotoFile(file) {
+  const img = await loadPhotoFile(file);
+  const srcW = img.naturalWidth || img.width, srcH = img.naturalHeight || img.height;
+  if (!srcW || !srcH) throw new Error("Immagine non valida");
+  const draw = (w, h, quality) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, w, h);
+    ctx.drawImage(img, 0, 0, w, h);
+    return canvas.toDataURL("image/jpeg", quality);
+  };
+  const MAX_SIDE = 900, MAX_CHARS = 220 * 1024;
+  const scale = Math.min(1, MAX_SIDE / Math.max(srcW, srcH));
+  let w = Math.max(1, Math.round(srcW * scale)), h = Math.max(1, Math.round(srcH * scale));
+  let quality = 0.72;
+  let dataUrl = draw(w, h, quality);
+  while (dataUrl.length > MAX_CHARS && quality > 0.42) { quality = Math.max(0.4, quality - 0.1); dataUrl = draw(w, h, quality); }
+  if (dataUrl.length > MAX_CHARS && Math.max(w, h) > 640) {
+    const s2 = 640 / Math.max(w, h);
+    w = Math.max(1, Math.round(w * s2)); h = Math.max(1, Math.round(h * s2));
+    dataUrl = draw(w, h, 0.62);
+  }
+  return { id: uid("ph"), dataUrl, w, h };
+}
+function openPhotoViewer(photos, photoId) {
+  const list = sanitizePhotos(photos);
+  if (!list.length) return;
+  let idx = Math.max(0, list.findIndex(p => p.id === photoId));
+  const content = $("#sheetContent");
+  const render = () => {
+    content.innerHTML = "";
+    content.appendChild(el("h3", "", "Foto della nota"));
+    const wrap = el("div", "photo-viewer");
+    const img = document.createElement("img");
+    img.src = list[idx].dataUrl;
+    img.alt = "Foto " + (idx + 1) + " di " + list.length;
+    wrap.appendChild(img);
+    content.appendChild(wrap);
+    if (list.length > 1) content.appendChild(el("div", "gen-hint photo-viewer-count", "Foto " + (idx + 1) + " di " + list.length));
+    const actions = el("div", "sheet-actions");
+    if (list.length > 1) {
+      const prevBtn = el("button", "btn-secondary", "‹ Indietro"); prevBtn.type = "button";
+      prevBtn.addEventListener("click", () => { idx = (idx - 1 + list.length) % list.length; render(); });
+      const nextBtn = el("button", "btn-secondary", "Avanti ›"); nextBtn.type = "button";
+      nextBtn.addEventListener("click", () => { idx = (idx + 1) % list.length; render(); });
+      actions.appendChild(prevBtn); actions.appendChild(nextBtn);
+    }
+    const closeBtn = el("button", "btn-primary", "Chiudi"); closeBtn.type = "button"; closeBtn.addEventListener("click", closeSheet);
+    actions.appendChild(closeBtn); content.appendChild(actions);
+  };
+  render();
+  openSheet();
+}
+
 function parseOptNum(raw) {
   const s = String(raw === undefined || raw === null ? "" : raw).trim().replace(",", ".");
   if (s === "") return null;
@@ -4307,6 +4473,17 @@ function renderJournal() {
     const metricsHtml = chips.length ? `<div class="n-metrics">${chips.join(" · ")}</div>` : "";
     card.innerHTML = `<div class="n-head"><div class="n-title">${escapeHtml(n.title || (n.isCheckin ? "Check-in" : "Senza titolo"))}</div><div class="n-date">${fmtDate(n.date)}</div></div>` +
       (n.body ? `<div class="n-body">${escapeHtml(n.body)}</div>` : "") + metricsHtml;
+    const notePhotos = sanitizePhotos(n.photos);
+    if (notePhotos.length) {
+      const phWrap = el("div", "note-photos");
+      notePhotos.forEach(p => {
+        const im = document.createElement("img");
+        im.src = p.dataUrl; im.alt = "Foto della nota " + (n.title || ""); im.loading = "lazy";
+        im.addEventListener("click", () => openPhotoViewer(notePhotos, p.id));
+        phWrap.appendChild(im);
+      });
+      card.appendChild(phWrap);
+    }
     const actions = el("div", "n-actions");
     const editBtn = el("button", "", "Modifica"); editBtn.title = "Modifica nota"; editBtn.setAttribute("aria-label", "Modifica nota " + (n.title || ""));
     editBtn.addEventListener("click", () => openNoteForm(n.id));
@@ -4319,7 +4496,9 @@ function renderJournal() {
 }
 function openNoteForm(noteId) {
   const editing = !!noteId;
-  const note = editing ? { ...state.journal.find(n => n.id === noteId) } : { id: uid("note"), title: "", date: journalQuickDate || todayIso(), body: "", createdAt: Date.now() };
+  const originalNote = editing ? state.journal.find(n => n.id === noteId) : null;
+  const note = editing ? { ...originalNote } : { id: uid("note"), title: "", date: journalQuickDate || todayIso(), body: "", createdAt: Date.now() };
+  let notePhotos = sanitizePhotos(note.photos);
 
   const content = $("#sheetContent");
   content.innerHTML = "";
@@ -4353,6 +4532,42 @@ function openNoteForm(noteId) {
   const energyFld = mkField("Energia (1-5)", note.energy, "1-5", 1, 5, 1);
   mRow2.appendChild(painFld.f); mRow2.appendChild(energyFld.f); content.appendChild(mRow2);
 
+  content.appendChild(el("div", "subblock-header", "<span>FOTO (FACOLTATIVE)</span>"));
+  const photoBlock = el("div", "photo-editor");
+  const photosWrap = el("div", "photo-thumbs");
+  const addPhotoBtn = el("button", "btn-add photo-add-btn", "+ Aggiungi foto"); addPhotoBtn.type = "button";
+  const photoInput = document.createElement("input"); photoInput.type = "file"; photoInput.accept = "image/*"; photoInput.multiple = true; photoInput.style.display = "none";
+  photoBlock.appendChild(photosWrap); photoBlock.appendChild(addPhotoBtn); photoBlock.appendChild(photoInput);
+  photoBlock.appendChild(el("div", "gen-hint", "Fino a 3 foto per nota. Le foto vengono ridimensionate e compresse sul telefono per restare leggere."));
+  content.appendChild(photoBlock);
+  const renderPhotoEditor = () => {
+    photosWrap.innerHTML = "";
+    notePhotos.forEach(p => {
+      const thumb = el("div", "photo-thumb");
+      const im = document.createElement("img"); im.src = p.dataUrl; im.alt = "Foto della nota";
+      const rm = el("button", "photo-remove", "✕"); rm.type = "button"; rm.setAttribute("aria-label", "Rimuovi foto");
+      rm.addEventListener("click", () => { notePhotos = notePhotos.filter(x => x.id !== p.id); renderPhotoEditor(); });
+      thumb.appendChild(im); thumb.appendChild(rm); photosWrap.appendChild(thumb);
+    });
+    addPhotoBtn.disabled = notePhotos.length >= MAX_NOTE_PHOTOS;
+    addPhotoBtn.textContent = notePhotos.length >= MAX_NOTE_PHOTOS ? "Limite di 3 foto raggiunto" : "+ Aggiungi foto";
+  };
+  renderPhotoEditor();
+  addPhotoBtn.addEventListener("click", () => { photoInput.click(); });
+  photoInput.addEventListener("change", async () => {
+    const files = Array.from(photoInput.files || []);
+    photoInput.value = "";
+    if (!files.length) return;
+    let failed = 0;
+    for (const f of files) {
+      if (notePhotos.length >= MAX_NOTE_PHOTOS) { toast("Puoi aggiungere al massimo 3 foto per nota."); break; }
+      try { const ph = await compressPhotoFile(f); notePhotos.push(ph); renderPhotoEditor(); }
+      catch (e) { failed++; }
+    }
+    renderPhotoEditor();
+    if (failed) toast(failed === 1 ? "Una foto non è stata letta." : "Alcune foto non sono state lette.");
+  });
+
   const actions = el("div", "sheet-actions");
   const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.addEventListener("click", closeSheet);
   const saveBtn = el("button", "btn-primary", "Salva");
@@ -4368,8 +4583,15 @@ function openNoteForm(noteId) {
     note.body = bodyI.value.trim();
     note.weight = weight; note.sleep = sleep; note.pain = pain; note.energy = energy;
     if (hasMetrics) note.isCheckin = true;
-    if (editing) state.journal[state.journal.findIndex(n => n.id === noteId)] = note; else state.journal.push(note);
-    saveJournal(); renderJournal(); closeSheet(); toast("Nota salvata.");
+    if (notePhotos.length) note.photos = sanitizePhotos(notePhotos); else delete note.photos;
+    const noteIdx = editing ? state.journal.findIndex(n => n.id === noteId) : -1;
+    if (editing) state.journal[noteIdx] = note; else state.journal.push(note);
+    if (!saveJournal()) {
+      if (editing) state.journal[noteIdx] = originalNote; else state.journal.pop();
+      toast("Spazio esaurito nel browser: elimina qualche foto o nota vecchia e riprova.", 3800);
+      return;
+    }
+    renderJournal(); closeSheet(); toast("Nota salvata.");
   });
   actions.appendChild(cancelBtn); actions.appendChild(saveBtn); content.appendChild(actions);
   openSheet();
@@ -4635,6 +4857,227 @@ function buildLineChartSVG(series, showLegend) {
   requestAnimationFrame(() => { scrollDiv.scrollLeft = scrollDiv.scrollWidth; });
 
   return wrap;
+}
+
+/* =========================================================
+   EXERCISE PROGRESS — one page per exercise, built from the finished
+   sessions: last time, personal records, chart and the sessions that
+   include the exercise. During the workout a toast fires when a logged
+   set beats the previous best, even without a saved max lift.
+   ========================================================= */
+function safeVideoUrl(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  try {
+    const u = new URL(s);
+    return (u.protocol === "http:" || u.protocol === "https:") ? u.href : "";
+  } catch (e) { return ""; }
+}
+function exerciseKindFromText(repsText, name) {
+  const r = String(repsText || "").toLowerCase();
+  if (r.includes("min")) return "min";
+  if (r.includes("sec") || r.includes("second") || /hold|tenuta|isometr|\d\s*s\b/.test(r)) return "s";
+  if (/vertical|handstand|hold|tenut|static|isometr|plank|lever|flag|\bsit\b/i.test(String(name || ""))) return "s";
+  return "rep";
+}
+function exerciseRecordKind(ex) {
+  const k = exerciseKindFromText(ex && ex.reps, ex && ex.name);
+  return (k === "rep" || k === "s") ? k : "";
+}
+/* Numeric value of a logged set, only when it fits the exercise kind. */
+function setValueForKind(raw, kind) {
+  const s = normalizeSetLog(raw);
+  const v = parseLoggedNumber(s.reps);
+  if (v === null || v <= 0) return null;
+  const txt = String(s.reps || "").replace(",", ".");
+  if (kind === "s") return /min/i.test(txt) ? null : v;
+  if (kind === "rep") return /(s\b|sec|min)/i.test(txt) && !/rip/i.test(txt) ? null : v;
+  return null;
+}
+function bestSetForExercise(name, kind) {
+  const key = exerciseHistoryKey(name);
+  if (!key || !kind) return null;
+  let best = null;
+  const considerSets = (sets, date) => {
+    (sets || []).forEach(raw => {
+      const v = setValueForKind(raw, kind);
+      if (v !== null && (!best || v > best.value)) best = { value: v, date: date || "" };
+    });
+  };
+  (state.sessions || []).forEach(s => (s.exercises || []).forEach(ex => {
+    if (ex && ex.type !== "circuit" && exerciseHistoryKey(ex.name) === key) considerSets(ex.sets, s.date);
+  }));
+  const rec = state.exerciseHistory && state.exerciseHistory[key];
+  if (rec && Array.isArray(rec.sets)) considerSets(rec.sets, rec.date);
+  return best;
+}
+/* Best value before the current set: finished sessions plus the sets already
+   logged in this session for the same exercise. */
+function exerciseRecordBefore(ex, currentLogs) {
+  const kind = exerciseRecordKind(ex);
+  if (!kind) return null;
+  const hist = bestSetForExercise(ex.name, kind);
+  let best = hist ? hist.value : 0;
+  (currentLogs || []).forEach(raw => {
+    const v = setValueForKind(raw, kind);
+    if (v !== null && v > best) best = v;
+  });
+  return best > 0 ? { kind, value: best } : null;
+}
+function checkExerciseRecordAfterSet(ex, setLog, recBefore) {
+  if (!ex || ex.type === "circuit") return false;
+  const kind = exerciseRecordKind(ex);
+  if (!kind || !recBefore || recBefore.kind !== kind) return false;
+  const logged = setValueForKind(setLog, kind);
+  if (logged === null || !(logged > recBefore.value)) return false;
+  toast("Nuovo record personale: " + ex.name + " " + fmtNumIt(logged) + (kind === "s" ? "s" : " rip.") + " (prima " + fmtNumIt(recBefore.value) + ").", 3400);
+  return true;
+}
+function exerciseProgressData(name) {
+  const key = exerciseHistoryKey(name);
+  const entries = [];
+  if (key) {
+    (state.sessions || []).forEach(s => {
+      if (!s) return;
+      (s.exercises || []).forEach(ex => {
+        if (!ex || ex.type === "circuit" || exerciseHistoryKey(ex.name) !== key) return;
+        entries.push({ session: s, ex, sets: Array.isArray(ex.sets) ? ex.sets.map(normalizeSetLog) : [], date: s.date || "", time: sessionTime(s) });
+      });
+    });
+  }
+  entries.sort((a, b) => String(a.date).localeCompare(String(b.date)) || (a.time - b.time));
+  const lastEntry = entries[entries.length - 1] || null;
+  const kind = exerciseRecordKind({ reps: lastEntry ? lastEntry.ex.reps : "", name });
+  const points = [];
+  let best = null, loadBest = null, totalSets = 0;
+  entries.forEach(e => {
+    let sessionBest = null;
+    e.sets.forEach(raw => {
+      totalSets++;
+      const v = kind ? setValueForKind(raw, kind) : null;
+      if (v !== null) {
+        if (sessionBest === null || v > sessionBest) sessionBest = v;
+        if (!best || v > best.value) best = { value: v, date: e.date };
+      }
+      const kg = parseLoggedNumber(raw.loadKg);
+      if (kg !== null && kg > 0 && (!loadBest || kg > loadBest.value)) loadBest = { value: kg, date: e.date };
+    });
+    e.best = sessionBest;
+    if (sessionBest !== null) points.push({ date: e.date, value: sessionBest });
+  });
+  const hist = key && state.exerciseHistory ? state.exerciseHistory[key] : null;
+  const lifts = (state.maxLifts || []).filter(e => e && key && exerciseHistoryKey(e.exercise) === key)
+    .sort((a, b) => String(b.date || "").localeCompare(String(a.date || "")) || (b.createdAt || 0) - (a.createdAt || 0));
+  return { entries, kind, points, best, loadBest, last: lastEntry, totalSets, lastHistory: hist && Array.isArray(hist.sets) && hist.sets.length ? hist : null, lifts };
+}
+function openExerciseProgress(name) {
+  const data = exerciseProgressData(name);
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", escapeHtml(name || "Esercizio")));
+  content.appendChild(el("div", "gen-hint", "Progressi per esercizio, calcolati dalle sessioni concluse e dai massimali salvati."));
+  const grid = el("div", "summary-grid");
+  const addStat = (label, value, sub) => {
+    const cell = el("div", "summary-stat");
+    cell.innerHTML = `<span class="summary-stat-label">${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong>${sub ? `<span class="summary-stat-sub">${escapeHtml(sub)}</span>` : ""}`;
+    grid.appendChild(cell);
+  };
+  const unitTxt = data.kind === "s" ? "s" : " rip.";
+  const setsPreview = (sets, repsText) => {
+    const txt = formatSetsSummary(sets || [], { reps: repsText || "", name });
+    return txt.length > 34 ? txt.slice(0, 33) + "…" : txt;
+  };
+  if (data.last) addStat("Ultima volta", fmtDate(data.last.date), setsPreview(data.last.sets, data.last.ex.reps));
+  else if (data.lastHistory) addStat("Ultima volta", fmtDate(data.lastHistory.date), setsPreview(data.lastHistory.sets, ""));
+  else addStat("Ultima volta", "—", "nessuna sessione");
+  addStat("Record", data.best ? fmtNumIt(data.best.value) + unitTxt : "—", data.best ? fmtDate(data.best.date) : "da registrare");
+  addStat("Sessioni", data.entries.length, data.totalSets + " serie in totale");
+  content.appendChild(grid);
+
+  if (data.points.length) {
+    content.appendChild(el("div", "session-section-title", "Andamento del miglior set"));
+    if (data.points.length === 1) {
+      content.appendChild(el("div", "gen-hint ex-progress-one", "Un solo dato (" + fmtNumIt(data.points[0].value) + unitTxt + " il " + fmtDate(data.points[0].date) + "): il grafico compare dopo la prossima sessione con questo esercizio."));
+    } else {
+      const chartWrap = el("div", "ex-progress-chart");
+      chartWrap.appendChild(buildLineChartSVG([{ name: name || "Esercizio", color: colorForExercise(name || "Esercizio"), points: data.points }], false));
+      content.appendChild(chartWrap);
+    }
+  }
+
+  const recRows = [];
+  if (data.best) recRows.push(["Record " + (data.kind === "s" ? "di tenuta" : "di ripetizioni"), fmtNumIt(data.best.value) + unitTxt, fmtDate(data.best.date)]);
+  if (data.loadBest) recRows.push(["Carico massimo", fmtNumIt(data.loadBest.value) + " kg", fmtDate(data.loadBest.date)]);
+  if (data.lifts && data.lifts.length) {
+    const l = data.lifts[0];
+    recRows.push(["Massimale salvato", String(l.value) + (l.unit ? " " + l.unit : ""), fmtDate(l.date)]);
+  }
+  if (recRows.length) {
+    content.appendChild(el("div", "session-section-title", "Record personali"));
+    const recWrap = el("div", "ex-records");
+    recRows.forEach(([label, value, date]) => {
+      const row = el("div", "ex-record-row");
+      row.innerHTML = `<span class="ex-record-label">${escapeHtml(label)}</span><strong class="ex-record-value">${escapeHtml(value)}</strong><span class="ex-record-date">${escapeHtml(date)}</span>`;
+      recWrap.appendChild(row);
+    });
+    content.appendChild(recWrap);
+  }
+
+  content.appendChild(el("div", "session-section-title", "Sessioni con questo esercizio"));
+  const list = el("div", "ex-progress-sessions");
+  if (!data.entries.length) {
+    list.appendChild(el("div", "gen-hint", "Nessuna sessione conclusa con questo esercizio. Concludi un allenamento per vedere qui record, grafico e sessioni collegate."));
+  } else {
+    data.entries.slice().reverse().slice(0, 15).forEach(e => {
+      const row = el("button", "history-row"); row.type = "button";
+      const setsTxt = setsPreview(e.sets, e.ex.reps);
+      row.innerHTML = `<div class="history-main"><div class="history-title">${escapeHtml(e.session.planTitle || "Scheda")}</div><div class="history-date">${escapeHtml(sessionDateLabel(e.session))}</div><div class="history-meta">${escapeHtml(e.sets.length + " serie · " + setsTxt)}</div></div><span class="history-chev" aria-hidden="true">›</span>`;
+      row.addEventListener("click", () => openSessionDetail(e.session));
+      list.appendChild(row);
+    });
+  }
+  content.appendChild(list);
+
+  const actions = el("div", "sheet-actions");
+  const closeBtn = el("button", "btn-primary", "Chiudi"); closeBtn.type = "button"; closeBtn.addEventListener("click", closeSheet);
+  actions.appendChild(closeBtn); content.appendChild(actions);
+  openSheet();
+}
+function renderExerciseProgressList() {
+  const wrap = $("#historyExerciseList");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const map = new Map();
+  (state.sessions || []).forEach(s => (s && s.exercises || []).forEach(ex => {
+    if (!ex || ex.type === "circuit" || !ex.name) return;
+    const key = exerciseHistoryKey(ex.name);
+    if (!key) return;
+    let cur = map.get(key);
+    if (!cur) { cur = { name: String(ex.name).trim(), count: 0, lastDate: "" }; map.set(key, cur); }
+    cur.count++;
+    if (s.date && s.date > cur.lastDate) cur.lastDate = s.date;
+  }));
+  Object.keys(state.exerciseHistory || {}).forEach(k => {
+    const r = state.exerciseHistory[k];
+    if (!r || !r.name) return;
+    const key = exerciseHistoryKey(r.name);
+    if (!key) return;
+    let cur = map.get(key);
+    if (!cur) { cur = { name: String(r.name).trim(), count: 0, lastDate: r.date || "" }; map.set(key, cur); }
+    else if (r.date && r.date > cur.lastDate) cur.lastDate = r.date;
+  });
+  const items = Array.from(map.values()).sort((a, b) => String(b.lastDate).localeCompare(String(a.lastDate)) || a.name.localeCompare(b.name, "it"));
+  if (!items.length) {
+    wrap.appendChild(el("div", "playlist-empty", "Nessun esercizio registrato. Concludi una sessione per vedere qui i progressi per esercizio."));
+    return;
+  }
+  items.forEach(it => {
+    const row = el("button", "history-row"); row.type = "button";
+    const sub = (it.count ? it.count + (it.count === 1 ? " sessione" : " sessioni") : "nessuna sessione conclusa") + (it.lastDate ? " · ultima " + fmtDate(it.lastDate) : "");
+    row.innerHTML = `<div class="history-main"><div class="history-title">${escapeHtml(it.name)}</div><div class="history-meta">${escapeHtml(sub)}</div></div><span class="history-chev" aria-hidden="true">›</span>`;
+    row.addEventListener("click", () => openExerciseProgress(it.name));
+    wrap.appendChild(row);
+  });
 }
 
 /* Personal record suggestion: when a logged set beats an existing max lift
@@ -6734,6 +7177,10 @@ function wireGlobal() {
   if (btnPartial) btnPartial.addEventListener("click", openPartialBackupSheet);
   const btnReadShare = $("#btnReadShareLink");
   if (btnReadShare) btnReadShare.addEventListener("click", () => openShareLinkSheet("", ""));
+  const btnShareProgress = $("#btnShareProgress");
+  if (btnShareProgress) btnShareProgress.addEventListener("click", shareProgressImage);
+  const btnShareProgressSettings = $("#btnShareProgressSettings");
+  if (btnShareProgressSettings) btnShareProgressSettings.addEventListener("click", shareProgressImage);
   $("#btnImportBackup").addEventListener("click", () => $("#importBackupInput").click());
   $("#importBackupInput").addEventListener("change", () => {
     const f = $("#importBackupInput").files[0];
@@ -6779,6 +7226,73 @@ function renderBackupStatus() {
   }
   node.textContent = text;
   node.classList.toggle("warn", stale);
+}
+
+/* =========================================================
+   BACKUP REMINDER — a small banner in the Allenamento view when the
+   full backup is missing, old, or there are new sessions after it.
+   It stays quiet if the weekly auto backup already saved a recent file.
+   ========================================================= */
+const K_BACKUP_REMINDER_SNOOZE = "mca_backup_reminder_snooze";
+const BACKUP_REMINDER_OLD_DAYS = 30;
+const BACKUP_REMINDER_SNOOZE_MS = 3 * 24 * 60 * 60 * 1000;
+function lastBackupTimeMs() {
+  const a = new Date(localStorage.getItem(K_LAST_BACKUP_EXPORT) || 0).getTime() || 0;
+  const b = getAutoBackupLast();
+  return Math.max(a, b);
+}
+function autoBackupRecent() {
+  if (!getAutoBackupEnabled()) return false;
+  const last = getAutoBackupLast();
+  return !!last && (Date.now() - last) < 8 * 24 * 60 * 60 * 1000;
+}
+function hasBackupWorthyData() {
+  return (state.sessions || []).length > 0 || state.goals.length > 0 || state.journal.length > 0 || state.techNotes.length > 0 || state.maxLifts.length > 0 || state.plans.length > 1;
+}
+function backupReminderInfo() {
+  if (autoBackupRecent()) return { show: false };
+  const last = lastBackupTimeMs();
+  const sessions = state.sessions || [];
+  if (!last) {
+    if (!hasBackupWorthyData()) return { show: false };
+    return { show: true, reason: "never", countNew: sessions.length, ageDays: null };
+  }
+  const ageDays = Math.floor((Date.now() - last) / 86400000);
+  const countNew = sessions.filter(s => sessionTime(s) > last).length;
+  if (ageDays >= BACKUP_REMINDER_OLD_DAYS) return { show: true, reason: "old", countNew, ageDays };
+  if (countNew > 0) return { show: true, reason: "new", countNew, ageDays };
+  return { show: false };
+}
+function buildBackupReminderBanner() {
+  const info = backupReminderInfo();
+  if (!info.show) return null;
+  const snoozedUntil = Number(localStorage.getItem(K_BACKUP_REMINDER_SNOOZE) || 0);
+  if (snoozedUntil > Date.now()) return null;
+  const box = el("div", "backup-reminder");
+  box.setAttribute("role", "note");
+  let text = "";
+  if (info.reason === "never") {
+    text = "Non hai ancora fatto un backup. Se cambi telefono o cancelli i dati del browser perdi schede, diario e progressi.";
+  } else if (info.reason === "old") {
+    text = "Ultimo backup " + info.ageDays + " giorni fa.";
+    if (info.countNew > 0) text += info.countNew === 1 ? " C'è 1 sessione nuova dopo il backup." : " Ci sono " + info.countNew + " sessioni nuove dopo il backup.";
+  } else {
+    text = info.countNew === 1 ? "C'è 1 sessione nuova dopo l'ultimo backup." : "Ci sono " + info.countNew + " sessioni nuove dopo l'ultimo backup.";
+  }
+  const msg = el("div", "backup-reminder-text");
+  msg.textContent = text + " Salva ora un file di backup.";
+  box.appendChild(msg);
+  const row = el("div", "backup-reminder-actions");
+  const nowBtn = el("button", "btn-primary btn-compact", "Esporta backup"); nowBtn.type = "button";
+  nowBtn.addEventListener("click", () => { exportBackup(); renderWorkout(); });
+  const laterBtn = el("button", "btn-secondary btn-compact", "Più tardi"); laterBtn.type = "button";
+  laterBtn.addEventListener("click", () => {
+    localStorage.setItem(K_BACKUP_REMINDER_SNOOZE, String(Date.now() + BACKUP_REMINDER_SNOOZE_MS));
+    renderWorkout();
+  });
+  row.appendChild(nowBtn); row.appendChild(laterBtn);
+  box.appendChild(row);
+  return box;
 }
 
 function parseProgressValue(raw) {
@@ -7126,7 +7640,7 @@ function itemSignature(kind, item) {
   switch (kind) {
     case "plans": return planContentKey(item);
     case "goals": return JSON.stringify([item.title, item.description, item.startDate, item.targetDate, item.achievedDate, item.maxLiftExercise || "", item.targetValue === undefined ? null : item.targetValue, item.baseValue === undefined ? null : item.baseValue]);
-    case "journal": return JSON.stringify([item.title, item.date, item.body, item.weight === undefined || item.weight === null ? "" : item.weight, item.sleep === undefined || item.sleep === null ? "" : item.sleep, item.pain === undefined || item.pain === null ? "" : item.pain, item.energy === undefined || item.energy === null ? "" : item.energy]);
+    case "journal": return JSON.stringify([item.title, item.date, item.body, item.weight === undefined || item.weight === null ? "" : item.weight, item.sleep === undefined || item.sleep === null ? "" : item.sleep, item.pain === undefined || item.pain === null ? "" : item.pain, item.energy === undefined || item.energy === null ? "" : item.energy, Array.isArray(item.photos) ? item.photos.map(p => p && p.id || "").join(",") : ""]);
     case "techNotes": return JSON.stringify([item.title, item.date, item.body]);
     case "maxLifts": return JSON.stringify([item.exercise, item.date, item.value, item.unit, item.note]);
     case "calendar": return JSON.stringify([item.type, item.planId, item.label, item.completed]);
@@ -7141,6 +7655,10 @@ function normalizeIncomingItem(kind, item) {
   if (!item || typeof item !== "object" || Array.isArray(item)) return null;
   const out = Object.assign({}, item);
   if (kind === "calendar" && out.completed === undefined) out.completed = false;
+  if (kind === "journal" && out.photos !== undefined) {
+    const ph = sanitizePhotos(out.photos);
+    if (ph.length) out.photos = ph; else delete out.photos;
+  }
   return out;
 }
 function mergeItems(existing, incoming, kind) {
@@ -7728,6 +8246,221 @@ function importBackup(file) {
     showImportPreview(data, preview);
   };
   reader.readAsText(file);
+}
+
+/* =========================================================
+   SHARE PROGRESS — draws a summary card on a canvas (works offline,
+   no library) and offers the image to the share sheet or as a PNG
+   download. It contains only numbers, no diary notes.
+   ========================================================= */
+function collectSessionRecords() {
+  const map = new Map();
+  const sessionsAsc = (state.sessions || []).slice().sort((a, b) => sessionTime(a) - sessionTime(b));
+  sessionsAsc.forEach(s => (s.exercises || []).forEach(ex => {
+    if (!ex || ex.type === "circuit" || !ex.name) return;
+    const key = exerciseHistoryKey(ex.name);
+    const kind = exerciseRecordKind({ reps: ex.reps, name: ex.name });
+    if (!key || !kind) return;
+    let cur = map.get(key);
+    (ex.sets || []).forEach(raw => {
+      const v = setValueForKind(raw, kind);
+      if (v === null) return;
+      if (!cur) { cur = { name: ex.name, kind, best: v, date: s.date || "", time: sessionTime(s) }; map.set(key, cur); }
+      else if (cur.kind === kind && v > cur.best) { cur.best = v; cur.date = s.date || ""; cur.time = sessionTime(s); }
+    });
+  }));
+  return Array.from(map.values());
+}
+function progressShareData() {
+  const today = todayIso();
+  const sessions = (state.sessions || []).slice();
+  const cutoff = addDaysIso(today, -27);
+  const recent = sessions.filter(s => s && s.date && s.date >= cutoff && s.date <= today);
+  const currentWeek = weekStartIso(today);
+  const weekStarts = [];
+  for (let i = 3; i >= 0; i--) weekStarts.push(addDaysIso(currentWeek, -7 * i));
+  const patternSets = {};
+  PATTERN_OPTIONS.forEach(([k]) => { patternSets[k] = 0; });
+  sessions.forEach(s => {
+    if (!s || !s.date) return;
+    if (!weekStarts.includes(weekStartIso(s.date))) return;
+    (s.exercises || []).forEach(ex => {
+      const n = Number(ex && ex.setsDone) || 0;
+      if (n && PATTERN_LABELS[ex.pattern]) patternSets[ex.pattern] += n;
+    });
+  });
+  const totalPatternSets = PATTERN_OPTIONS.reduce((sum, [k]) => sum + patternSets[k], 0);
+  const weekCounts = {};
+  sessions.forEach(s => { if (!s || !s.date) return; const w = weekStartIso(s.date); weekCounts[w] = (weekCounts[w] || 0) + 1; });
+  let streak = 0;
+  let cursor = (weekCounts[currentWeek] || 0) >= 2 ? currentWeek : addDaysIso(currentWeek, -7);
+  while ((weekCounts[cursor] || 0) >= 2) { streak++; cursor = addDaysIso(cursor, -7); }
+  const recentCut = addDaysIso(today, -30);
+  const records = collectSessionRecords()
+    .filter(r => r.date && r.date >= recentCut)
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.best - a.best)
+    .slice(0, 4);
+  return { today, recentCount: recent.length, totalSessions: sessions.length, totalPatternSets, patternSets, streak, weekSessions: weekCounts[currentWeek] || 0, records, nickname: getNickname() };
+}
+function canvasRoundRect(ctx, x, y, w, h, r) {
+  const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+function drawProgressCard(canvas, data) {
+  const W = 1080, H = 1350;
+  canvas.width = W; canvas.height = H;
+  const ctx = canvas.getContext("2d");
+  const bg = cssVar("--bg", "#080F1C");
+  const surface = cssVar("--surface", "#101B30");
+  const surface2 = cssVar("--surface-2", "#16233C");
+  const ink = cssVar("--ink", "#F4F6FA");
+  const ink2 = cssVar("--ink-2", "#C9D4E8");
+  const ink3 = cssVar("--ink-3", "#93A3C0");
+  const accent = cssVar("--accent", "#4C8DFF");
+  const mark = cssVar("--mark", "#FFD23F");
+  const font = "\"Barlow\", \"Segoe UI\", system-ui, -apple-system, Roboto, Arial, sans-serif";
+  const condensed = "\"Barlow Condensed\", \"Barlow\", \"Segoe UI\", system-ui, Arial, sans-serif";
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = accent;
+  canvasRoundRect(ctx, 80, 82, 14, 120, 7); ctx.fill();
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = accent;
+  ctx.font = "700 28px " + font;
+  ctx.fillText("MYCALISTHENICSAPP", 118, 108);
+  ctx.fillStyle = ink;
+  ctx.font = "800 78px " + condensed;
+  const title = data.nickname ? "Progressi di " + data.nickname : "I miei progressi";
+  ctx.fillText(title.length > 26 ? title.slice(0, 25) + "…" : title, 118, 180);
+  ctx.fillStyle = ink3;
+  ctx.font = "500 28px " + font;
+  const todayDate = parseIsoDate(data.today);
+  const todayLbl = todayDate ? todayDate.toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" }) : data.today;
+  ctx.fillText("Ultime 4 settimane · " + todayLbl, 118, 228);
+
+  const cards = [
+    { label: "SESSIONI", value: String(data.recentCount), sub: data.totalSessions === 1 ? "1 sessione in totale" : data.totalSessions + " sessioni in totale" },
+    { label: "SERIE PER PATTERN", value: String(data.totalPatternSets), sub: "ultime 4 settimane" },
+    { label: "STREAK", value: String(data.streak), sub: "settimane con 2+ sessioni" }
+  ];
+  const cw = (W - 160 - 2 * 28) / 3, chh = 200, cy = 286;
+  cards.forEach((c, i) => {
+    const x = 80 + i * (cw + 28);
+    ctx.fillStyle = surface;
+    canvasRoundRect(ctx, x, cy, cw, chh, 24); ctx.fill();
+    ctx.fillStyle = i === 2 && data.streak > 0 ? mark : accent;
+    canvasRoundRect(ctx, x + 28, cy + 28, 44, 8, 4); ctx.fill();
+    ctx.fillStyle = ink3; ctx.font = "600 22px " + font;
+    ctx.fillText(c.label, x + 28, cy + 72);
+    ctx.fillStyle = ink; ctx.font = "800 82px " + condensed;
+    ctx.fillText(c.value, x + 28, cy + 150);
+    ctx.fillStyle = ink3; ctx.font = "500 21px " + font;
+    ctx.fillText(c.sub.length > 26 ? c.sub.slice(0, 25) + "…" : c.sub, x + 28, cy + 184);
+  });
+
+  const py = 530, ph = 400;
+  ctx.fillStyle = surface;
+  canvasRoundRect(ctx, 80, py, W - 160, ph, 24); ctx.fill();
+  ctx.fillStyle = ink2; ctx.font = "700 28px " + font;
+  ctx.fillText("Serie per pattern · ultime 4 settimane", 112, py + 54);
+  const maxVal = Math.max(1, ...PATTERN_OPTIONS.map(([k]) => data.patternSets[k] || 0));
+  const BAR_COLORS = [accent, mark, "#7ED6A5", "#9DB9FF", "#FF9E5E"];
+  PATTERN_OPTIONS.forEach(([k, label], i) => {
+    const y = py + 92 + i * 58;
+    ctx.fillStyle = ink; ctx.font = "600 26px " + font;
+    ctx.fillText(label, 112, y + 28);
+    const trackX = 262, trackW = 610, barH = 20;
+    ctx.fillStyle = surface2;
+    canvasRoundRect(ctx, trackX, y + 10, trackW, barH, 10); ctx.fill();
+    const v = data.patternSets[k] || 0;
+    if (v > 0) {
+      ctx.fillStyle = BAR_COLORS[i % BAR_COLORS.length];
+      const bw = Math.max(28, Math.round(trackW * (v / maxVal)));
+      canvasRoundRect(ctx, trackX, y + 10, bw, barH, 10); ctx.fill();
+    }
+    ctx.fillStyle = v ? ink : ink3; ctx.font = "700 28px " + font; ctx.textAlign = "right";
+    ctx.fillText(String(v), 968, y + 32);
+    ctx.textAlign = "left";
+  });
+
+  const ry = 968, rh = 276;
+  ctx.fillStyle = surface;
+  canvasRoundRect(ctx, 80, ry, W - 160, rh, 24); ctx.fill();
+  ctx.fillStyle = ink2; ctx.font = "700 28px " + font;
+  ctx.fillText("Record recenti · ultimi 30 giorni", 112, ry + 54);
+  if (!data.records.length) {
+    ctx.fillStyle = ink3; ctx.font = "500 26px " + font;
+    ctx.fillText("Nessun record recente: continua ad allenarti.", 112, ry + 118);
+  } else {
+    data.records.forEach((r, i) => {
+      const y = ry + 104 + i * 44;
+      ctx.fillStyle = ink; ctx.font = "600 27px " + font;
+      ctx.fillText(r.name.length > 30 ? r.name.slice(0, 29) + "…" : r.name, 112, y);
+      ctx.fillStyle = mark; ctx.font = "700 27px " + font; ctx.textAlign = "right";
+      ctx.fillText(fmtNumIt(r.best) + (r.kind === "s" ? "s" : " rip."), 872, y);
+      ctx.fillStyle = ink3; ctx.font = "500 24px " + font;
+      ctx.fillText(shortDayMonth(r.date) || "", 968, y);
+      ctx.textAlign = "left";
+    });
+  }
+  ctx.fillStyle = ink3; ctx.font = "500 24px " + font;
+  ctx.fillText("Fatto con MyCalisthenicsApp · dati solo sul telefono", 80, 1306);
+}
+function shareProgressImage() {
+  try {
+    const canvas = document.createElement("canvas");
+    drawProgressCard(canvas, progressShareData());
+    canvas.toBlob((blob) => {
+      if (!blob) { toast("Impossibile creare l'immagine."); return; }
+      const fileName = "mycalisthenicsapp-progressi-" + todayIso() + ".png";
+      const content = $("#sheetContent");
+      content.innerHTML = "";
+      content.appendChild(el("h3", "", "Condividi i progressi"));
+      content.appendChild(el("div", "gen-hint", "Un'immagine con le sessioni delle ultime 4 settimane, le serie per pattern, la streak e i record recenti. Non contiene note del diario né foto."));
+      const preview = el("div", "share-progress-preview");
+      const img = document.createElement("img");
+      img.alt = "Anteprima dell'immagine dei progressi";
+      img.src = URL.createObjectURL(blob);
+      preview.appendChild(img);
+      content.appendChild(preview);
+      const actions = el("div", "sheet-actions");
+      let file = null;
+      try { file = new File([blob], fileName, { type: "image/png" }); } catch (e) { file = null; }
+      let canShare = false;
+      if (file && navigator.canShare) { try { canShare = navigator.canShare({ files: [file] }); } catch (e) { canShare = false; } }
+      if (canShare) {
+        const shareBtn = el("button", "btn-primary", "Condividi…"); shareBtn.type = "button";
+        shareBtn.addEventListener("click", async () => {
+          try { await navigator.share({ files: [file], title: "I miei progressi · MyCalisthenicsApp" }); }
+          catch (e) { /* annullato dall'utente */ }
+        });
+        actions.appendChild(shareBtn);
+      }
+      const dlBtn = el("button", canShare ? "btn-secondary" : "btn-primary", "Scarica immagine"); dlBtn.type = "button";
+      dlBtn.addEventListener("click", () => {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = fileName;
+        document.body.appendChild(a); a.click(); document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 2000);
+        toast("Immagine dei progressi scaricata.");
+      });
+      actions.appendChild(dlBtn);
+      const closeBtn = el("button", "btn-secondary", "Chiudi"); closeBtn.type = "button";
+      closeBtn.addEventListener("click", () => { try { URL.revokeObjectURL(img.src); } catch (e) {} closeSheet(); });
+      actions.appendChild(closeBtn);
+      content.appendChild(actions);
+      openSheet();
+    }, "image/png");
+  } catch (e) {
+    toast("Impossibile creare l'immagine dei progressi.");
+  }
 }
 
 /* =========================================================

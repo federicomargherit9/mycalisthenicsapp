@@ -3478,3 +3478,52 @@ main#view-timer { padding-top: 14px; }
 .rem-type-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .rem-type-chip { min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--ink-2); font-weight: 600; font-size: 13px; }
 .rem-type-chip.active { border-color: var(--accent); background: var(--accent); color: var(--accent-ink); }
+
+/* ===== Exercise progress, video link, backup reminder, progress share, note photos ===== */
+.video-link-btn { text-decoration: none; }
+
+.backup-reminder {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  background: var(--mark-soft, rgba(255, 210, 63, 0.14));
+  border: 1px solid var(--mark, #FFD23F);
+  border-radius: var(--radius);
+}
+.backup-reminder-text { font-size: 13px; line-height: 1.45; color: var(--ink); }
+.backup-reminder-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.history-share-row { display: flex; justify-content: flex-end; margin: 10px 0 4px; }
+.ex-progress-list, .ex-progress-sessions { display: flex; flex-direction: column; }
+.ex-progress-chart { margin-top: 6px; }
+.ex-progress-one { margin-top: 4px; }
+.ex-records { display: flex; flex-direction: column; gap: 6px; }
+.ex-record-row {
+  display: flex; align-items: baseline; gap: 10px;
+  padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+}
+.ex-record-label { flex: 1; min-width: 0; font-size: 13px; color: var(--ink-2); }
+.ex-record-value { flex-shrink: 0; font-family: var(--font-display); font-weight: 700; font-size: 17px; color: var(--ink); }
+.ex-record-date { flex-shrink: 0; font-family: var(--font-mono); font-size: 11.5px; color: var(--ink-3); }
+
+.share-progress-preview { margin: 8px 0 12px; border: 1px solid var(--line-strong); border-radius: 14px; overflow: hidden; background: var(--bg); }
+.share-progress-preview img { display: block; width: 100%; height: auto; }
+
+.photo-editor { margin-bottom: 12px; }
+.photo-thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 8px; }
+.photo-thumbs:empty { display: none; }
+.photo-thumb { position: relative; aspect-ratio: 1 / 1; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); background: var(--surface-2); }
+.photo-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.photo-remove {
+  position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: rgba(3, 7, 15, 0.78); color: #fff; border: 1px solid rgba(255, 255, 255, 0.25);
+  font-size: 13px; line-height: 1;
+}
+.note-card .note-photos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 8px; }
+.note-card .note-photos img { display: block; width: 100%; aspect-ratio: 1 / 1; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); cursor: pointer; background: var(--surface-2); }
+.photo-viewer { display: flex; justify-content: center; margin: 4px 0 8px; }
+.photo-viewer img { display: block; max-width: 100%; max-height: 58vh; border-radius: 12px; border: 1px solid var(--line); background: var(--surface-2); }
+.photo-viewer-count { text-align: center; }
