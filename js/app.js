@@ -5450,10 +5450,10 @@ function buildAiPlanPrompt(userText) {
     "5. Tutti i tempi sono in secondi. sets = numero di serie. reps = testo libero (per esempio \"8-10 rip.\", \"20-30s\", \"max hold\", \"12 per lato\").",
     "6. restSeconds = recupero tra una serie e l'altra dello stesso esercizio. restAfter dell'esercizio = recupero dopo l'esercizio prima del prossimo (0 se è l'ultimo della fase). restAfter della fase = recupero prima della fase successiva (0 per l'ultima fase).",
     "7. note = consiglio tecnico breve, oppure stringa vuota.",
-    "8. pattern è facoltativo: uno tra \"push\", \"pull\", \"skill\", \"legs\", \"core\".",
+    "8. pattern è OBBLIGATORIO per ogni esercizio e per ogni circuito: indica sempre uno tra \"push\" (spinta), \"pull\" (tirata), \"skill\" (verticali, leve e tenute), \"legs\" (gambe), \"core\" (addome). Scegli il più adatto all'esercizio e non ometterlo mai.",
     "9. group = il gruppo più adatto. Preferisci uno dei gruppi già presenti nell'app: " + groupList + ". Se nessuno è adatto, proponi un nome breve in italiano.",
     "10. title = titolo breve della scheda. estimatedMinutes = durata totale stimata in minuti (numero intero).",
-    "11. Se l'utente descrive un circuito, rappresentalo come esercizio con \"type\": \"circuit\", \"rounds\", \"restBetweenExercises\", \"restBetweenRounds\", \"restAfter\", \"note\" e \"steps\" (ogni passo ha \"name\" e \"reps\").",
+    "11. Se l'utente descrive un circuito, rappresentalo come esercizio con \"type\": \"circuit\", \"rounds\", \"restBetweenExercises\", \"restBetweenRounds\", \"restAfter\", \"pattern\", \"note\" e \"steps\" (ogni passo ha \"name\" e \"reps\").",
     "12. Se l'utente descrive una progressione per una skill, puoi aggiungere all'esercizio \"progression\": {\"steps\": [\"variante più facile\", \"...\", \"variante più difficile\"], \"current\": 0}. Altrimenti non aggiungerla.",
     "",
     "SCHEMA JSON DA RISPETTARE (nomi e tipi esatti):",
@@ -5474,7 +5474,7 @@ function buildAiPlanPrompt(userText) {
     "      \"restAfter\": 0,",
     "      \"exercises\": [",
     "        { \"name\": \"Trazioni presa prona\", \"sets\": 4, \"reps\": \"6-8 rip.\", \"restSeconds\": 120, \"restAfter\": 90, \"note\": \"Scendi in modo controllato\", \"pattern\": \"pull\" },",
-    "        { \"type\": \"circuit\", \"name\": \"Circuito core\", \"rounds\": 3, \"restBetweenExercises\": 15, \"restBetweenRounds\": 60, \"restAfter\": 0, \"note\": \"\", \"steps\": [ { \"name\": \"Plank\", \"reps\": \"30s\" }, { \"name\": \"Mountain climber\", \"reps\": \"20 rip.\" } ] }",
+    "        { \"type\": \"circuit\", \"name\": \"Circuito core\", \"rounds\": 3, \"restBetweenExercises\": 15, \"restBetweenRounds\": 60, \"restAfter\": 0, \"pattern\": \"core\", \"note\": \"\", \"steps\": [ { \"name\": \"Plank\", \"reps\": \"30s\" }, { \"name\": \"Mountain climber\", \"reps\": \"20 rip.\" } ] }",
     "      ]",
     "    }",
     "  ]",
@@ -5502,6 +5502,35 @@ function aiToInt(v, def, min, max) {
   if (n > max) n = max;
   return n;
 }
+function aiNormalizePattern(raw) {
+  const p = aiCleanText(raw, 30).toLowerCase();
+  const map = { push: "push", spinta: "push", pull: "pull", tirata: "pull", skill: "skill", legs: "legs", gambe: "legs", core: "core" };
+  return map[p] || (PATTERN_OPTIONS.some(([k]) => k === p) ? p : "");
+}
+/* Last-resort pattern for AI-created exercises and circuits: the prompt asks
+   for one every time, but if it is missing the app fills it itself from the
+   built-in library, then from the exercise name, so no manual step is needed. */
+function aiInferPattern(name, extraNames) {
+  const tryOne = (raw) => {
+    const text = String(raw || "").trim();
+    if (!text) return "";
+    const key = exerciseHistoryKey(text);
+    if (key) {
+      const tpl = EXERCISE_LIBRARY.find(x => exerciseHistoryKey(x.name) === key);
+      if (tpl && PATTERN_LABELS[tpl.pattern]) return tpl.pattern;
+    }
+    const t = text.toLowerCase();
+    if (/(plank|addom|core|hollow|crunch|sit[- ]?up|leg raise|alzate gambe|mountain climber|russian|obliqu|ab wheel|dragon flag)/.test(t)) return "core";
+    if (/(squat|affond|lunge|gamb|polpacc|calf|pistol|salto|jump|bulgar|hip thrust|glute|step[- ]?up|sprint|corsa)/.test(t)) return "legs";
+    if (/(vertical|handstand|lever|planche|l-?sit|tuck|equilibri|90°|90 gradi|elbow lever|human flag|tenuta|hold)/.test(t)) return "skill";
+    if (/(trazion|pull|muscle|remator|row|curl|bicipit|australian|arrampicat)/.test(t)) return "pull";
+    if (/(piegament|push|dip|panca|pike|hspu|spint|spalle|tricipit|parallele|sfondo|mobilit|cerchi)/.test(t)) return "push";
+    return "";
+  };
+  const list = [name].concat(Array.isArray(extraNames) ? extraNames : []);
+  for (const n of list) { const p = tryOne(n); if (p) return p; }
+  return "";
+}
 function normalizeAiExercise(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const isCircuit = raw.type === "circuit" || Array.isArray(raw.steps);
@@ -5516,9 +5545,14 @@ function normalizeAiExercise(raw) {
       }
     });
     if (!steps.length) return null;
+    const circuitName = aiCleanText(raw.name, 120) || "Circuito";
+    let circuitPattern = aiNormalizePattern(raw.pattern);
+    if (!circuitPattern) circuitPattern = aiInferPattern(circuitName, steps.map(st => st.name));
+    if (!circuitPattern) circuitPattern = "core";
     return {
       id: uid("circuit"), type: "circuit",
-      name: aiCleanText(raw.name, 120) || "Circuito",
+      name: circuitName,
+      pattern: circuitPattern,
       rounds: aiToInt(raw.rounds, 3, 1, 99),
       restAfter: aiToInt(raw.restAfter, 0, 0, 3600),
       restBetweenExercises: aiToInt(raw.restBetweenExercises, 15, 0, 3600),
@@ -5540,8 +5574,7 @@ function normalizeAiExercise(raw) {
     repScheme: null,
     pattern: ""
   };
-  const pattern = aiCleanText(raw.pattern, 20).toLowerCase();
-  if (PATTERN_OPTIONS.some(([k]) => k === pattern)) ex.pattern = pattern;
+  ex.pattern = aiNormalizePattern(raw.pattern) || aiInferPattern(name) || "push";
   const prog = normalizeProgression(raw.progression);
   if (prog) {
     // Same default criterion the plan editor uses, when the AI gives only the variants.
