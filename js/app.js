@@ -1003,7 +1003,16 @@ function renderWorkout() {
     focusBtn.title = "Mostra solo l'esercizio corrente a schermo intero";
     focusBtn.setAttribute("aria-pressed", "false");
     focusBtn.addEventListener("click", () => setFocusMode(true));
-    toolbar.appendChild(focusBtn);
+    const editPlanBtn = el("button", "edit-plan-btn");
+    editPlanBtn.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-pencil"></use></svg>';
+    editPlanBtn.type = "button";
+    editPlanBtn.title = "Modifica scheda";
+    editPlanBtn.setAttribute("aria-label", "Modifica scheda " + plan.title);
+    editPlanBtn.addEventListener("click", () => openPlanForm(plan.id));
+    const focusGroup = el("div", "workout-toolbar-group");
+    focusGroup.appendChild(focusBtn);
+    focusGroup.appendChild(editPlanBtn);
+    toolbar.appendChild(focusGroup);
   }
   titleBlock.appendChild(toolbar);
   main.appendChild(titleBlock);

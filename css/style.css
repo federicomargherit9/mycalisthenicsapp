@@ -1547,6 +1547,20 @@ main#view-workout { padding-top: 14px; }
 }
 .focus-toggle-btn .ico { width: 17px; height: 17px; }
 .focus-toggle-btn:active { background: var(--accent); color: var(--accent-ink); }
+.edit-plan-btn {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--ink-2);
+}
+.edit-plan-btn .ico { width: 19px; height: 19px; }
+.edit-plan-btn:active { border-color: var(--accent); color: var(--accent); }
+.workout-toolbar-group { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 
 .phase { margin-bottom: 24px; }
 .phase-header {
