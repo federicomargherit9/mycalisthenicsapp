@@ -4788,6 +4788,191 @@ function wireAiBuilder() {
 function openSheet() { $("#sheetOverlay").classList.add("open"); }
 function closeSheet() { $("#sheetOverlay").classList.remove("open"); }
 
+/* Pull the sheet down to close it. With a finger: start anywhere on the
+   sheet when its content is at the top (but not on form fields or list
+   drag handles), then drag down past the threshold or flick it down.
+   With a mouse: drag from the top bar / title area of the sheet. */
+let sheetPull = null;
+
+function sheetCanPullFrom(target) {
+  if (activeDrag) return false;
+  if (target && target.closest && target.closest(".drag-handle, input, textarea, select")) return false;
+  return true;
+}
+
+function sheetPullStart(clientX, clientY, source) {
+  const sheet = $("#sheetContent");
+  if (!sheet) return null;
+  sheetPull = {
+    sheet, source,
+    startX: clientX, startY: clientY,
+    startTime: performance.now(),
+    lastY: clientY, dy: 0, pulling: false, raf: 0
+  };
+  return sheetPull;
+}
+
+function sheetPullMove(clientY) {
+  const p = sheetPull;
+  if (!p || !p.pulling) return;
+  p.lastY = clientY;
+  if (p.raf) return;
+  p.raf = requestAnimationFrame(() => {
+    const cur = sheetPull;
+    if (!cur) return;
+    cur.raf = 0;
+    if (!cur.pulling) return;
+    cur.dy = Math.max(0, cur.lastY - cur.startY);
+    cur.sheet.style.transform = "translate3d(0px, " + cur.dy + "px, 0)";
+  });
+}
+
+function sheetPullSpringBack(p) {
+  p.sheet.classList.remove("pulling");
+  p.sheet.style.transition = "transform 0.2s cubic-bezier(0.2, 0.7, 0.2, 1)";
+  p.sheet.style.transform = "translate3d(0px, 0px, 0)";
+  setTimeout(() => {
+    if (sheetPull && sheetPull.sheet === p.sheet && sheetPull.pulling) return;
+    p.sheet.style.transition = "";
+    p.sheet.style.transform = "";
+  }, 220);
+}
+
+function sheetPullCancel() {
+  const p = sheetPull;
+  if (!p) return;
+  if (p.raf) cancelAnimationFrame(p.raf);
+  sheetPull = null;
+  if (p.pulling) sheetPullSpringBack(p);
+}
+
+function sheetPullEnd() {
+  const p = sheetPull;
+  if (!p) return;
+  if (p.raf) cancelAnimationFrame(p.raf);
+  sheetPull = null;
+  if (!p.pulling) return;
+  p.dy = Math.max(0, p.lastY - p.startY);
+  const sheet = p.sheet;
+  const elapsed = Math.max(1, performance.now() - p.startTime);
+  const speed = p.dy / elapsed;
+  const height = sheet.getBoundingClientRect().height || 500;
+  const threshold = Math.min(120, height * 0.22);
+  const shouldClose = p.dy >= threshold || (speed > 0.45 && p.dy > 36);
+  sheet.classList.remove("pulling");
+  if (!shouldClose) { sheetPullSpringBack(p); return; }
+  sheet.style.transition = "transform 0.2s cubic-bezier(0.2, 0.4, 0.2, 1)";
+  sheet.style.transform = "translate3d(0px, 105%, 0)";
+  closeSheet();
+  setTimeout(() => {
+    sheet.style.transition = "";
+    sheet.style.transform = "";
+  }, 220);
+}
+
+function wireSheetPull() {
+  const sheet = $("#sheetContent");
+  if (!sheet) return;
+  const overlayOpen = () => $("#sheetOverlay").classList.contains("open");
+
+  // Finger
+  sheet.addEventListener("touchstart", (ev) => {
+    if (!overlayOpen() || sheetPull) return;
+    if (ev.touches.length !== 1) return;
+    if (sheet.scrollTop > 0) return;
+    if (!sheetCanPullFrom(ev.target)) return;
+    const t = ev.touches[0];
+    sheetPullStart(t.clientX, t.clientY, "touch");
+  }, { passive: true });
+
+  sheet.addEventListener("touchmove", (ev) => {
+    const p = sheetPull;
+    if (!p || p.source !== "touch") return;
+    if (ev.touches.length !== 1) { sheetPullCancel(); return; }
+    const t = ev.touches[0];
+    if (!p.pulling) {
+      const dx = t.clientX - p.startX, dy = t.clientY - p.startY;
+      if (p.sheet.scrollTop > 0) { sheetPullCancel(); return; }
+      if (dy > 6 && dy > Math.abs(dx) * 1.15) {
+        p.pulling = true;
+        p.sheet.classList.add("pulling");
+        p.sheet.style.transition = "none";
+      } else if (Math.abs(dx) > 10 || dy < -6) {
+        sheetPullCancel();
+        return;
+      } else {
+        return;
+      }
+    }
+    if (ev.cancelable) ev.preventDefault();
+    sheetPullMove(t.clientY);
+  }, { passive: false });
+
+  sheet.addEventListener("touchend", (ev) => {
+    const p = sheetPull;
+    if (!p || p.source !== "touch") return;
+    if (ev.touches && ev.touches.length > 0) { sheetPullCancel(); return; }
+    sheetPullEnd();
+  });
+  sheet.addEventListener("touchcancel", () => {
+    const p = sheetPull;
+    if (p && p.source === "touch") sheetPullCancel();
+  });
+
+  // Mouse: only from the top bar / title area of the sheet
+  sheet.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType !== "mouse" || ev.button !== 0) return;
+    if (!overlayOpen() || sheetPull) return;
+    const rect = sheet.getBoundingClientRect();
+    if (ev.clientY - rect.top > 58) return;
+    if (ev.target && ev.target.closest && ev.target.closest("button, a, [role='button']")) return;
+    if (!sheetCanPullFrom(ev.target)) return;
+    const pointerId = ev.pointerId;
+    if (!sheetPullStart(ev.clientX, ev.clientY, "mouse")) return;
+    ev.preventDefault();
+    try { sheet.setPointerCapture(pointerId); } catch (e) {}
+    function stop() {
+      document.removeEventListener("pointermove", onMove, true);
+      document.removeEventListener("pointerup", onUp, true);
+      document.removeEventListener("pointercancel", onCancel, true);
+      try { sheet.releasePointerCapture(pointerId); } catch (e) {}
+    }
+    function onMove(m) {
+      if (m.pointerId !== pointerId) return;
+      const p = sheetPull;
+      if (!p || p.source !== "mouse") { stop(); return; }
+      if (!p.pulling) {
+        const dx = m.clientX - p.startX, dy = m.clientY - p.startY;
+        if (p.sheet.scrollTop > 0) { sheetPullCancel(); stop(); return; }
+        if (dy > 6 && dy > Math.abs(dx) * 1.15) {
+          p.pulling = true;
+          p.sheet.classList.add("pulling");
+          p.sheet.style.transition = "none";
+        } else if (Math.abs(dx) > 10 || dy < -6) {
+          sheetPullCancel(); stop(); return;
+        } else {
+          return;
+        }
+      }
+      m.preventDefault();
+      sheetPullMove(m.clientY);
+    }
+    function onUp(m) {
+      if (m.pointerId !== pointerId) return;
+      stop();
+      if (sheetPull && sheetPull.source === "mouse") sheetPullEnd();
+    }
+    function onCancel(m) {
+      if (m.pointerId !== pointerId) return;
+      stop();
+      if (sheetPull && sheetPull.source === "mouse") sheetPullCancel();
+    }
+    document.addEventListener("pointermove", onMove, true);
+    document.addEventListener("pointerup", onUp, true);
+    document.addEventListener("pointercancel", onCancel, true);
+  });
+}
+
 /* =========================================================
    WIRING & INIT
    ========================================================= */
@@ -5770,6 +5955,7 @@ function init() {
   applyTheme(getTheme());
   loadState();
   wireGlobal();
+  wireSheetPull();
   wireAiBuilder();
   wireTimer();
   wireAutoBackup();

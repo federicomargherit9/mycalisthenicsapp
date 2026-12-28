@@ -739,6 +739,13 @@ main[id^="view-"] {
   background: var(--line-strong);
 }
 .sheet-overlay.open .sheet { transform: translateY(0); }
+.sheet.pulling {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: grabbing;
+  will-change: transform;
+}
+.sheet.pulling::before { background: var(--accent); }
 .sheet h3 { font-size: 24px; margin-bottom: 12px; }
 .sheet-actions { display: flex; gap: 10px; margin-top: 16px; }
 .sheet-actions button {
