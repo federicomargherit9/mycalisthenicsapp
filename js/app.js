@@ -965,7 +965,7 @@ function renderWorkout() {
     main.appendChild(focusBar);
     const quietNote = el("div", "focus-quiet-note");
     quietNote.setAttribute("role", "note");
-    quietNote.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-bell-off"></use></svg><span>Notifiche, suoni e avvisi a comparsa sono silenziati, tranne quelli di questa app.</span>';
+    quietNote.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-bell-off"></use></svg><span>Per silenziare le notifiche delle altre app serve la modalità Non disturbare del telefono. Le notifiche, i suoni e gli avvisi di questa app restano attivi.</span>';
     main.appendChild(quietNote);
   }
 
@@ -7113,9 +7113,18 @@ function calendarEntriesFor(dayValue) {
   if (dayValue && typeof dayValue === "object") return [dayValue];
   return [];
 }
+/* Content key for a plan: ignores ids and the archive flag, so the same plan
+   coming from another device (for example the starter plan) is recognised. */
+function planContentKey(plan) {
+  if (!plan || typeof plan !== "object") return "";
+  const copy = JSON.parse(JSON.stringify(plan));
+  delete copy.archived;
+  return JSON.stringify(stripIds(copy));
+}
 function itemSignature(kind, item) {
   if (!item || typeof item !== "object") return "";
   switch (kind) {
+    case "plans": return planContentKey(item);
     case "goals": return JSON.stringify([item.title, item.description, item.startDate, item.targetDate, item.achievedDate, item.maxLiftExercise || "", item.targetValue === undefined ? null : item.targetValue, item.baseValue === undefined ? null : item.baseValue]);
     case "journal": return JSON.stringify([item.title, item.date, item.body, item.weight === undefined || item.weight === null ? "" : item.weight, item.sleep === undefined || item.sleep === null ? "" : item.sleep, item.pain === undefined || item.pain === null ? "" : item.pain, item.energy === undefined || item.energy === null ? "" : item.energy]);
     case "techNotes": return JSON.stringify([item.title, item.date, item.body]);
@@ -7148,13 +7157,15 @@ function mergeItems(existing, incoming, kind) {
   incoming.forEach(raw => {
     const item = normalizeIncomingItem(kind, raw);
     if (!item) return;
+    const s = itemSignature(kind, item);
+    // Plans with the same content (for example the starter plan of another
+    // device) are not added twice, even when their ids differ.
+    if (kind === "plans" && s && sigs.has(s)) return;
     if (item.id) {
       if (ids.has(item.id)) return;
       existing.push(item); ids.add(item.id); added++;
-      const s = itemSignature(kind, item);
       if (s) sigs.add(s);
     } else {
-      const s = itemSignature(kind, item);
       if (s && sigs.has(s)) return;
       item.id = uid("imp");
       existing.push(item); ids.add(item.id); added++;
@@ -7481,7 +7492,11 @@ function applyReminderSettingsImport(incoming, restoreMode) {
 }
 
 function buildImportPreview(data) {
-  const restoreMode = isFreshTarget();
+  const partialBackup = data.partial === true;
+  const freshTarget = isFreshTarget();
+  // A partial backup only adds its data: it is never a complete restore, so it
+  // keeps the starter plan even on a new device.
+  const restoreMode = freshTarget && !partialBackup;
   const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, weekly: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0, reminders: 0 };
   let reminderNote = "";
   let reminderConflict = false;
@@ -7530,7 +7545,7 @@ function buildImportPreview(data) {
     { label: "Impostazioni", count: counts.settings },
     { label: "Promemoria allenamento", count: counts.reminders }
   ];
-  return { restoreMode, counts, rows, total: rows.reduce((s, r) => s + r.count, 0), reminderNote, reminderConflict };
+  return { restoreMode, freshTarget, partial: partialBackup, counts, rows, total: rows.reduce((s, r) => s + r.count, 0), reminderNote, reminderConflict };
 }
 
 function applyImport(data, restoreMode) {
@@ -7538,11 +7553,10 @@ function applyImport(data, restoreMode) {
   const clone = (v) => JSON.parse(JSON.stringify(v));
 
   const partialBackup = data.partial === true;
-  if (restoreMode) {
-    // A partial backup without the "plans" section must not remove the starter plan.
-    if (!partialBackup || Array.isArray(data.plans)) {
-      state.plans = (Array.isArray(data.plans) ? clone(data.plans) : []).filter(p => p && typeof p === "object" && !Array.isArray(p));
-    }
+  // Only a complete backup on a fresh device replaces the data. A partial
+  // backup always adds its data, so the starter plan is never lost.
+  if (restoreMode && !partialBackup) {
+    state.plans = (Array.isArray(data.plans) ? clone(data.plans) : []).filter(p => p && typeof p === "object" && !Array.isArray(p));
     state.plans.forEach(p => {
       if (!p.id) p.id = uid("plan");
       if (!p.group) p.group = "Generale";
@@ -7598,7 +7612,7 @@ function applyImport(data, restoreMode) {
     counts.sessions = state.sessions.length;
     counts.settings = applySettings(data.settings);
     counts.reminders = applyReminderSettingsImport(data.reminderSettings, true).count;
-    counts.plans = (partialBackup && !Array.isArray(data.plans)) ? 0 : state.plans.length;
+    counts.plans = state.plans.length;
     counts.goals = state.goals.length;
     counts.journal = state.journal.length;
     counts.techNotes = state.techNotes.length;
@@ -7664,9 +7678,9 @@ function showImportPreview(data, preview) {
     introText += "Backup esportato il " + when.toLocaleString("it-IT", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) + ". ";
   }
   if (data.partial === true) introText += "Backup parziale: contiene solo i dati scelti durante l'esportazione. ";
-  introText += preview.restoreMode
-    ? "Non ci sono dati personali su questo dispositivo: il backup verrà ripristinato."
-    : "I dati verranno aggiunti a quelli già presenti. Nulla viene cancellato.";
+  if (preview.restoreMode) introText += "Non ci sono dati personali su questo dispositivo: il backup verrà ripristinato.";
+  else if (preview.partial && preview.freshTarget) introText += "I dati verranno aggiunti alla scheda di esempio. Nulla viene cancellato.";
+  else introText += "I dati verranno aggiunti a quelli già presenti. Nulla viene cancellato.";
   intro.textContent = introText;
   content.appendChild(intro);
 
@@ -7949,35 +7963,95 @@ function handleShareUrl() {
    PARTIAL BACKUP — the user picks which data goes into the file.
    The file keeps the normal backup format plus "partial": true, so
    "Importa e unisci backup" reads it with the same preview.
+   Plan-linked data (progress, weekly schedule, sessions, calendar
+   entries of a plan) only enters the file when plans are included.
    ========================================================= */
 const PARTIAL_BACKUP_SECTIONS = [
-  { key: "plans", label: "Schede di allenamento", count: () => state.plans.length },
-  { key: "goals", label: "Obiettivi", count: () => state.goals.length },
-  { key: "journal", label: "Diario", count: () => state.journal.length },
-  { key: "techNotes", label: "Note tecniche", count: () => state.techNotes.length },
-  { key: "maxLifts", label: "Massimali", count: () => state.maxLifts.length },
-  { key: "calendar", label: "Calendario", count: () => countCalendarEntries(state.calendar) },
-  { key: "weeklySchedule", label: "Settimana tipo", count: () => countWeeklyScheduleDays(state.weeklySchedule) },
-  { key: "progress", label: "Progressi delle sessioni", count: () => countProgressEntries(getProgressSnapshot()) },
-  { key: "exerciseHistory", label: "Storico esercizi (ultima volta)", count: () => Object.keys(state.exerciseHistory || {}).length },
-  { key: "sessions", label: "Storico sessioni", count: () => (state.sessions || []).length },
-  { key: "settings", label: "Impostazioni", count: () => countBackupSettings(getSettingsSnapshot()) },
-  { key: "reminderSettings", label: "Promemoria allenamento", count: () => { try { return localStorage.getItem(K_REM_SETTINGS) === null ? 0 : 1; } catch (e) { return 0; } } }
+  { key: "plans", label: "Schede di allenamento" },
+  { key: "goals", label: "Obiettivi" },
+  { key: "journal", label: "Diario" },
+  { key: "techNotes", label: "Note tecniche" },
+  { key: "maxLifts", label: "Massimali" },
+  { key: "calendar", label: "Calendario" },
+  { key: "weeklySchedule", label: "Settimana tipo" },
+  { key: "progress", label: "Progressi delle sessioni" },
+  { key: "exerciseHistory", label: "Storico esercizi (ultima volta)" },
+  { key: "sessions", label: "Storico sessioni" },
+  { key: "settings", label: "Impostazioni" },
+  { key: "reminderSettings", label: "Promemoria allenamento" }
 ];
+const PARTIAL_PLAN_LINKED_KEYS = ["calendar", "weeklySchedule", "progress", "sessions"];
+function partialPlanIds(includePlans) {
+  if (!includePlans) return new Set();
+  return new Set(state.plans.map(p => p && p.id).filter(Boolean));
+}
+/* Calendar entries tied to a plan (type "plan") stay only if that plan is in
+   the file; other entries stay, with no plan id left over. */
+function filterPartialCalendar(includePlans) {
+  const planIds = partialPlanIds(includePlans);
+  const out = {};
+  Object.keys(state.calendar || {}).forEach(ds => {
+    const list = calendarEntriesFor(state.calendar[ds]).filter(e => e && typeof e === "object").map(e => {
+      if (e.type === "plan") return (includePlans && planIds.has(e.planId)) ? e : null;
+      if (e.planId !== undefined && !planIds.has(e.planId)) { const copy = Object.assign({}, e); copy.planId = ""; return copy; }
+      return e;
+    }).filter(Boolean);
+    if (list.length) out[ds] = list;
+  });
+  return out;
+}
+function filterPartialWeekly(includePlans) {
+  const src = sanitizeWeeklySchedule(state.weeklySchedule);
+  const planIds = partialPlanIds(includePlans);
+  const days = {};
+  Object.keys(src.days).forEach(d => { if (planIds.has(src.days[d])) days[d] = src.days[d]; });
+  return { days, skip: Object.keys(days).length ? src.skip : {} };
+}
+function filterPartialProgress(includePlans) {
+  const out = {};
+  const planIds = partialPlanIds(includePlans);
+  if (!planIds.size) return out;
+  const snap = getProgressSnapshot();
+  Object.keys(snap).forEach(pid => { if (planIds.has(pid)) out[pid] = snap[pid]; });
+  return out;
+}
+function filterPartialSessions(includePlans) {
+  const planIds = partialPlanIds(includePlans);
+  if (!planIds.size) return [];
+  return (state.sessions || []).filter(s => s && s.planId && planIds.has(s.planId));
+}
+function partialSectionCount(key, includePlans) {
+  switch (key) {
+    case "plans": return state.plans.length;
+    case "goals": return state.goals.length;
+    case "journal": return state.journal.length;
+    case "techNotes": return state.techNotes.length;
+    case "maxLifts": return state.maxLifts.length;
+    case "calendar": return countCalendarEntries(filterPartialCalendar(includePlans));
+    case "weeklySchedule": return countWeeklyScheduleDays(filterPartialWeekly(includePlans));
+    case "progress": return countProgressEntries(filterPartialProgress(includePlans));
+    case "exerciseHistory": return Object.keys(state.exerciseHistory || {}).length;
+    case "sessions": return filterPartialSessions(includePlans).length;
+    case "settings": return countBackupSettings(getSettingsSnapshot());
+    case "reminderSettings": try { return localStorage.getItem(K_REM_SETTINGS) === null ? 0 : 1; } catch (e) { return 0; }
+  }
+  return 0;
+}
 function buildPartialBackupPayload(keys) {
   saveProgress();
   const set = new Set(keys);
+  const plansIncluded = set.has("plans");
   const payload = { app: "MyCalisthenicsApp", version: 2, partial: true, exportedAt: new Date().toISOString(), sections: keys.slice() };
-  if (set.has("plans")) { payload.plans = state.plans; payload.planGroupOrder = state.planGroupOrder; payload.lastPlanId = state.currentPlanId; }
+  if (plansIncluded) { payload.plans = state.plans; payload.planGroupOrder = state.planGroupOrder; payload.lastPlanId = state.currentPlanId; }
   if (set.has("goals")) payload.goals = state.goals;
   if (set.has("journal")) payload.journal = state.journal;
   if (set.has("techNotes")) payload.techNotes = state.techNotes;
   if (set.has("maxLifts")) { payload.maxLifts = state.maxLifts; payload.maxLiftOrder = state.maxLiftOrder; }
-  if (set.has("calendar")) payload.calendar = state.calendar;
-  if (set.has("weeklySchedule")) payload.weeklySchedule = state.weeklySchedule;
-  if (set.has("progress")) payload.progress = getProgressSnapshot();
+  if (set.has("calendar")) payload.calendar = filterPartialCalendar(plansIncluded);
+  if (set.has("weeklySchedule")) { const w = filterPartialWeekly(plansIncluded); if (Object.keys(w.days).length) payload.weeklySchedule = w; }
+  if (set.has("progress")) { const pr = filterPartialProgress(plansIncluded); if (Object.keys(pr).length) payload.progress = pr; }
   if (set.has("exerciseHistory")) payload.exerciseHistory = state.exerciseHistory;
-  if (set.has("sessions")) payload.sessions = state.sessions;
+  if (set.has("sessions")) { const se = filterPartialSessions(plansIncluded); if (se.length) payload.sessions = se; }
   if (set.has("settings")) payload.settings = getSettingsSnapshot();
   if (set.has("reminderSettings")) payload.reminderSettings = getReminderSettings();
   return payload;
@@ -8001,27 +8075,46 @@ function openPartialBackupSheet() {
   const content = $("#sheetContent");
   content.innerHTML = "";
   content.appendChild(el("h3", "", "Backup parziale"));
-  content.appendChild(el("div", "gen-hint", "Scegli i dati da mettere nel file. Il numero a destra dice quanti elementi includi. Il file si importa con «Importa e unisci backup»."));
+  content.appendChild(el("div", "gen-hint", "Scegli i dati da mettere nel file. Senza «Schede di allenamento» non entrano i dati legati alle schede. Il file si importa con «Importa e unisci backup»."));
   const list = el("div", "partial-list");
-  const boxes = [];
+  const rows = [];
   PARTIAL_BACKUP_SECTIONS.forEach(sec => {
-    const n = sec.count();
-    const row = el("label", "partial-row" + (n ? "" : " zero"));
-    const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = sec.key; cb.checked = n > 0; cb.disabled = n === 0;
+    const rowEl = el("label", "partial-row");
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = sec.key;
     const text = el("span", "partial-text");
     const name = el("span", "partial-name"); name.textContent = sec.label;
-    const count = el("span", "partial-count"); count.textContent = n === 0 ? "nessun dato" : String(n);
+    const count = el("span", "partial-count");
     text.appendChild(name); text.appendChild(count);
-    row.appendChild(cb); row.appendChild(text);
-    list.appendChild(row);
-    boxes.push(cb);
+    rowEl.appendChild(cb); rowEl.appendChild(text);
+    list.appendChild(rowEl);
+    rows.push({ sec, rowEl, cb, count, wanted: partialSectionCount(sec.key, true) > 0 });
   });
   content.appendChild(list);
+  const plansRow = rows.find(r => r.sec.key === "plans");
+  const refresh = () => {
+    const includePlans = !!(plansRow && plansRow.wanted);
+    rows.forEach(r => {
+      const n = partialSectionCount(r.sec.key, r === plansRow ? true : includePlans);
+      r.cb.disabled = n === 0;
+      r.cb.checked = n > 0 && r.wanted;
+      r.rowEl.classList.toggle("zero", n === 0);
+      if (n > 0) { r.count.textContent = String(n); return; }
+      const total = r === plansRow ? 0 : partialSectionCount(r.sec.key, true);
+      r.count.textContent = (PARTIAL_PLAN_LINKED_KEYS.includes(r.sec.key) && !includePlans && total > 0) ? "con le schede" : "nessun dato";
+    });
+  };
+  rows.forEach(r => {
+    r.cb.addEventListener("change", () => {
+      r.wanted = r.cb.checked;
+      if (r === plansRow) refresh();
+    });
+  });
+  refresh();
   const actions = el("div", "sheet-actions");
   const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.type = "button"; cancelBtn.addEventListener("click", closeSheet);
   const okBtn = el("button", "btn-primary", "Esporta"); okBtn.type = "button";
   okBtn.addEventListener("click", () => {
-    const keys = boxes.filter(b => b.checked && !b.disabled).map(b => b.value);
+    const keys = rows.filter(r => r.cb.checked && !r.cb.disabled).map(r => r.sec.key);
     if (!keys.length) { toast("Scegli almeno un dato da esportare."); return; }
     closeSheet();
     exportPartialBackup(keys);
