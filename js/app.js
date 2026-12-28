@@ -504,6 +504,7 @@ function switchView(view, isRestoring) {
   }
 }
 function applyHashRoute() {
+  if (handleShareUrl()) return;
   const hv = viewFromHash() || "workout";
   if (hv !== state.currentView) switchView(hv, true);
   saveLastViewState();
@@ -962,6 +963,10 @@ function renderWorkout() {
     exitBtn.addEventListener("click", () => setFocusMode(false));
     focusBar.appendChild(exitBtn);
     main.appendChild(focusBar);
+    const quietNote = el("div", "focus-quiet-note");
+    quietNote.setAttribute("role", "note");
+    quietNote.innerHTML = '<svg class="ico" aria-hidden="true"><use href="#i-bell-off"></use></svg><span>Notifiche, suoni e avvisi a comparsa sono silenziati, tranne quelli di questa app.</span>';
+    main.appendChild(quietNote);
   }
 
   const titleBlock = el("div", "plan-title-block");
@@ -2811,6 +2816,10 @@ function renderSettingsPlans() {
         onNudge: (dir) => nudgeItemInList(row, groupPlans.querySelectorAll(":scope > .card-row"), dir, commitSettingsPlanOrder)
       });
       const actions = el("div", "r-actions");
+      const shareBtn = el("button", "icon-mini");
+      shareBtn.innerHTML = `<svg class="ico" aria-hidden="true"><use href="#i-link"/></svg>`;
+      shareBtn.title = "Link per condividere la scheda"; shareBtn.setAttribute("aria-label", "Link per condividere la scheda " + p.title);
+      shareBtn.addEventListener("click", () => openPlanShareSheet(p.id));
       const editBtn = el("button", "icon-mini", "✎"); editBtn.title = "Modifica scheda"; editBtn.setAttribute("aria-label", "Modifica scheda " + p.title);
       editBtn.addEventListener("click", () => openPlanForm(p.id));
       const dupBtn = el("button", "icon-mini", "⧉");
@@ -2849,7 +2858,7 @@ function renderSettingsPlans() {
         if (state.currentPlanId === p.id) state.currentPlanId = state.plans[0] ? state.plans[0].id : null;
         renderSettingsPlans(); renderDrawer(); renderWorkout();
       });
-      actions.appendChild(editBtn); actions.appendChild(dupBtn); actions.appendChild(archBtn); actions.appendChild(delBtn);
+      actions.appendChild(shareBtn); actions.appendChild(editBtn); actions.appendChild(dupBtn); actions.appendChild(archBtn); actions.appendChild(delBtn);
       row.appendChild(actions);
       groupPlans.appendChild(row);
     });
@@ -6721,6 +6730,10 @@ function wireGlobal() {
   if (calDupBtn) calDupBtn.addEventListener("click", duplicateSelectedWeek);
   $("#celebrationCloseBtn").addEventListener("click", hideCelebration);
   $("#btnExportBackup").addEventListener("click", exportBackup);
+  const btnPartial = $("#btnExportPartial");
+  if (btnPartial) btnPartial.addEventListener("click", openPartialBackupSheet);
+  const btnReadShare = $("#btnReadShareLink");
+  if (btnReadShare) btnReadShare.addEventListener("click", () => openShareLinkSheet("", ""));
   $("#btnImportBackup").addEventListener("click", () => $("#importBackupInput").click());
   $("#importBackupInput").addEventListener("change", () => {
     const f = $("#importBackupInput").files[0];
@@ -7524,8 +7537,12 @@ function applyImport(data, restoreMode) {
   const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, weekly: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0, reminders: 0 };
   const clone = (v) => JSON.parse(JSON.stringify(v));
 
+  const partialBackup = data.partial === true;
   if (restoreMode) {
-    state.plans = (Array.isArray(data.plans) ? clone(data.plans) : []).filter(p => p && typeof p === "object" && !Array.isArray(p));
+    // A partial backup without the "plans" section must not remove the starter plan.
+    if (!partialBackup || Array.isArray(data.plans)) {
+      state.plans = (Array.isArray(data.plans) ? clone(data.plans) : []).filter(p => p && typeof p === "object" && !Array.isArray(p));
+    }
     state.plans.forEach(p => {
       if (!p.id) p.id = uid("plan");
       if (!p.group) p.group = "Generale";
@@ -7581,7 +7598,7 @@ function applyImport(data, restoreMode) {
     counts.sessions = state.sessions.length;
     counts.settings = applySettings(data.settings);
     counts.reminders = applyReminderSettingsImport(data.reminderSettings, true).count;
-    counts.plans = state.plans.length;
+    counts.plans = (partialBackup && !Array.isArray(data.plans)) ? 0 : state.plans.length;
     counts.goals = state.goals.length;
     counts.journal = state.journal.length;
     counts.techNotes = state.techNotes.length;
@@ -7646,6 +7663,7 @@ function showImportPreview(data, preview) {
   if (when && !isNaN(when.getTime())) {
     introText += "Backup esportato il " + when.toLocaleString("it-IT", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) + ". ";
   }
+  if (data.partial === true) introText += "Backup parziale: contiene solo i dati scelti durante l'esportazione. ";
   introText += preview.restoreMode
     ? "Non ci sono dati personali su questo dispositivo: il backup verrà ripristinato."
     : "I dati verranno aggiunti a quelli già presenti. Nulla viene cancellato.";
@@ -7698,6 +7716,320 @@ function importBackup(file) {
   reader.readAsText(file);
 }
 
+/* =========================================================
+   SHARE A PLAN — the plan travels inside the link, no server.
+   Link format: <app-url>#/settings?share=<base64url JSON>
+   The app reads it on open (or from "Leggi un link di condivisione")
+   and shows a preview before adding the plan as a new scheda.
+   ========================================================= */
+function b64UrlEncode(text) {
+  const bytes = new TextEncoder().encode(String(text));
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function b64UrlDecode(text) {
+  let s = String(text || "").replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+function planShareSignature(plan) {
+  const copy = JSON.parse(JSON.stringify(plan));
+  copy.archived = false;
+  return JSON.stringify(stripIds(copy));
+}
+function planSharePayload(plan) {
+  const copy = JSON.parse(JSON.stringify(plan));
+  copy.archived = false;
+  return { app: "MyCalisthenicsApp", kind: "plan-share", version: 1, sharedAt: new Date().toISOString(), plan: stripIds(copy) };
+}
+function buildPlanShareLink(plan) {
+  const code = b64UrlEncode(JSON.stringify(planSharePayload(plan)));
+  const base = location.href.split("#")[0].split("?")[0];
+  return base + "#/settings?share=" + code;
+}
+function extractShareCode(text) {
+  const raw = String(text || "").trim();
+  if (!raw) return "";
+  const m = raw.match(/(?:^|[?#&\/\s])share=([A-Za-z0-9\-_]+)/);
+  if (m) return m[1];
+  if (/^[A-Za-z0-9\-_]{16,}$/.test(raw)) return raw;
+  return "";
+}
+function sanitizeSharedPlan(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.phases)) return null;
+  const cleanStr = (v, max) => String(v === undefined || v === null ? "" : v).trim().slice(0, max);
+  const plan = {
+    id: uid("plan"),
+    title: cleanStr(raw.title, 120) || "Scheda condivisa",
+    group: cleanStr(raw.group, 40) || "Generale",
+    estimatedMinutes: Math.max(0, parseInt(raw.estimatedMinutes, 10) || 0),
+    archived: false,
+    phases: []
+  };
+  raw.phases.forEach(rawPhase => {
+    if (!rawPhase || typeof rawPhase !== "object" || Array.isArray(rawPhase)) return;
+    const exercises = [];
+    (Array.isArray(rawPhase.exercises) ? rawPhase.exercises : []).forEach(rawEx => {
+      if (!rawEx || typeof rawEx !== "object" || Array.isArray(rawEx)) return;
+      const ex = JSON.parse(JSON.stringify(rawEx));
+      const isCircuit = ex.type === "circuit";
+      ex.id = uid(isCircuit ? "circuit" : "ex");
+      if (ex.name !== undefined && ex.name !== null) ex.name = String(ex.name);
+      if (ex.restAfter === undefined || ex.restAfter === null) ex.restAfter = 0;
+      if (ex.repScheme === undefined) ex.repScheme = null;
+      if (isCircuit) {
+        if (!Array.isArray(ex.steps)) ex.steps = [];
+        ex.steps = ex.steps.filter(st => st && typeof st === "object" && !Array.isArray(st)).map(st => {
+          const s = JSON.parse(JSON.stringify(st));
+          s.id = uid("cstep");
+          if (s.name !== undefined && s.name !== null) s.name = String(s.name);
+          if (s.reps !== undefined && s.reps !== null) s.reps = String(s.reps);
+          return s;
+        });
+      }
+      exercises.push(ex);
+    });
+    if (!exercises.length) return;
+    const phase = JSON.parse(JSON.stringify(rawPhase));
+    phase.name = cleanStr(rawPhase.name, 80) || ("Fase " + (plan.phases.length + 1));
+    phase.restAfter = Math.max(0, parseInt(rawPhase.restAfter, 10) || 0);
+    phase.exercises = exercises;
+    plan.phases.push(phase);
+  });
+  if (!plan.phases.length) return null;
+  return plan;
+}
+function parseShareCode(code) {
+  if (!code) return { error: "Link non valido: manca il codice della scheda." };
+  let data;
+  try { data = JSON.parse(b64UrlDecode(code)); }
+  catch (e) { return { error: "Link non valido o incompleto. Copia il link intero, senza modifiche." }; }
+  if (!data || typeof data !== "object" || Array.isArray(data)) return { error: "Link non valido." };
+  const rawPlan = data.plan || (Array.isArray(data.phases) ? data : null);
+  const plan = rawPlan ? sanitizeSharedPlan(rawPlan) : null;
+  if (!plan) return { error: "Il link non contiene una scheda valida." };
+  return { plan };
+}
+function openPlanShareSheet(planId) {
+  const plan = state.plans.find(p => p.id === planId);
+  if (!plan) return;
+  const link = buildPlanShareLink(plan);
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Condividi scheda"));
+  const card = el("div", "share-plan-card");
+  const title = el("div", "share-plan-title"); title.textContent = plan.title; card.appendChild(title);
+  const totalEx = plan.phases.reduce((s, ph) => s + ph.exercises.length, 0);
+  const meta = el("div", "share-plan-meta"); meta.textContent = plan.group + " · " + plan.phases.length + " fasi · " + totalEx + " esercizi"; card.appendChild(meta);
+  content.appendChild(card);
+  content.appendChild(el("div", "gen-hint share-plan-hint", "Il link contiene questa scheda. Chi lo riceve la aggiunge da Dati e condivisione → Leggi un link di condivisione. Non contiene diario, progressi o altri dati personali."));
+  const field = el("div", "field");
+  const area = el("textarea", "share-link-text"); area.readOnly = true; area.rows = 4; area.value = link; area.setAttribute("aria-label", "Link della scheda");
+  area.addEventListener("focus", () => { try { area.select(); } catch (e) {} });
+  field.appendChild(area); content.appendChild(field);
+  const lenNote = el("div", "gen-hint share-link-len");
+  lenNote.textContent = "Link lungo " + link.length + " caratteri: invialo intero, senza tagliarlo.";
+  content.appendChild(lenNote);
+  const actions = el("div", "sheet-actions");
+  const copyBtn = el("button", "btn-primary", "Copia link"); copyBtn.type = "button";
+  copyBtn.addEventListener("click", async () => {
+    const ok = await copyPlainText(link);
+    if (ok) toast("Link copiato.");
+    else { toast("Copia non riuscita: tieni premuto nel riquadro e copia il testo a mano."); try { area.focus(); area.select(); } catch (e) {} }
+  });
+  actions.appendChild(copyBtn);
+  let canShare = typeof navigator.share === "function";
+  if (canShare && typeof navigator.canShare === "function") {
+    try { canShare = navigator.canShare({ url: link }); } catch (e) { canShare = false; }
+  }
+  if (canShare) {
+    const shareBtn = el("button", "btn-secondary", "Condividi…"); shareBtn.type = "button";
+    shareBtn.addEventListener("click", async () => {
+      try { await navigator.share({ title: plan.title, text: "Scheda di allenamento: " + plan.title, url: link }); }
+      catch (e) { /* annullato dall'utente */ }
+    });
+    actions.appendChild(shareBtn);
+  }
+  const closeBtn = el("button", "btn-secondary", "Chiudi"); closeBtn.type = "button"; closeBtn.addEventListener("click", closeSheet);
+  actions.appendChild(closeBtn);
+  content.appendChild(actions);
+  openSheet();
+}
+function importSharedPlan(plan) {
+  ensureGroupInOrder(plan.group);
+  state.plans.push(plan);
+  savePlans();
+  state.currentPlanId = plan.id;
+  try { localStorage.setItem(K_LAST_PLAN, plan.id); } catch (e) {}
+  loadProgressForCurrentPlan();
+  renderSettingsPlans(); renderSettingsArchive(); renderDrawer(); renderWorkout();
+  switchView("workout");
+  toast("Scheda aggiunta: " + plan.title + ".");
+}
+function showSharedPlanPreview(plan) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Scheda condivisa"));
+  const totalEx = plan.phases.reduce((s, ph) => s + ph.exercises.length, 0);
+  const dup = state.plans.some(p => planShareSignature(p) === planShareSignature(plan));
+  const card = el("div", "share-plan-card");
+  const title = el("div", "share-plan-title"); title.textContent = plan.title; card.appendChild(title);
+  const meta = el("div", "share-plan-meta");
+  meta.textContent = plan.group + " · " + plan.phases.length + " fasi · " + totalEx + " esercizi" + (plan.estimatedMinutes ? " · circa " + plan.estimatedMinutes + " min" : "");
+  card.appendChild(meta);
+  content.appendChild(card);
+  const list = el("div", "import-preview-list");
+  plan.phases.forEach(ph => {
+    const row = el("div", "import-preview-row");
+    const label = el("span"); label.textContent = ph.name;
+    const count = el("strong"); count.textContent = ph.exercises.length + (ph.exercises.length === 1 ? " esercizio" : " esercizi");
+    row.appendChild(label); row.appendChild(count);
+    list.appendChild(row);
+  });
+  content.appendChild(list);
+  content.appendChild(el("div", "gen-hint", "Il link contiene solo questa scheda. I tuoi dati (diario, progressi, obiettivi) non cambiano."));
+  if (dup) content.appendChild(el("div", "gen-hint share-dup-note", "Questa scheda è già presente nell'app. Puoi aggiungerla come copia."));
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.type = "button"; cancelBtn.addEventListener("click", closeSheet);
+  const okBtn = el("button", "btn-primary", dup ? "Aggiungi come copia" : "Aggiungi scheda"); okBtn.type = "button";
+  okBtn.addEventListener("click", () => { closeSheet(); importSharedPlan(plan); });
+  actions.appendChild(cancelBtn); actions.appendChild(okBtn); content.appendChild(actions);
+  openSheet();
+}
+function openShareLinkSheet(prefill, errorMsg) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Leggi un link di condivisione"));
+  content.appendChild(el("div", "gen-hint", "Incolla il link di una scheda ricevuto da un'altra persona. L'app legge la scheda, la mostra e la aggiunge senza toccare i tuoi dati."));
+  const field = el("div", "field");
+  const label = el("label"); label.setAttribute("for", "shareLinkInput"); label.textContent = "Link della scheda";
+  const area = el("textarea", "share-link-text"); area.id = "shareLinkInput"; area.rows = 4; area.placeholder = "Incolla qui il link (…#/settings?share=…)"; area.spellcheck = false; area.setAttribute("autocapitalize", "off");
+  if (prefill) area.value = prefill;
+  field.appendChild(label); field.appendChild(area); content.appendChild(field);
+  const msg = el("div", "gen-hint share-link-msg" + (errorMsg ? " err" : "")); msg.id = "shareLinkMsg"; msg.setAttribute("role", "status"); msg.textContent = errorMsg || "";
+  content.appendChild(msg);
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.type = "button"; cancelBtn.addEventListener("click", closeSheet);
+  const okBtn = el("button", "btn-primary", "Leggi scheda"); okBtn.type = "button";
+  okBtn.addEventListener("click", () => {
+    const res = parseShareCode(extractShareCode(area.value));
+    if (res.error) { msg.textContent = res.error; msg.classList.add("err"); toast(res.error); return; }
+    showSharedPlanPreview(res.plan);
+  });
+  actions.appendChild(cancelBtn); actions.appendChild(okBtn); content.appendChild(actions);
+  openSheet();
+  setTimeout(() => { try { area.focus(); } catch (e) {} }, 60);
+}
+/* Reads #/settings?share=... (or ?share=...) when the app opens from a link
+   or the hash changes. Cleans the URL at once, then shows the preview. */
+function handleShareUrl() {
+  const hash = String(location.hash || "");
+  const hm = hash.match(/[?&]share=([A-Za-z0-9\-_]+)/);
+  let code = hm ? hm[1] : "";
+  if (!code) {
+    try { code = new URLSearchParams(location.search || "").get("share") || ""; } catch (e) { code = ""; }
+  }
+  if (!code) return false;
+  try { history.replaceState(history.state, "", location.pathname + "#/settings"); } catch (e) { location.hash = "#/settings"; }
+  if (state.currentView !== "settings") switchView("settings", true);
+  const res = parseShareCode(code);
+  if (res.error) {
+    openShareLinkSheet(location.href.split("#")[0].split("?")[0] + "#/settings?share=" + code, res.error);
+    return true;
+  }
+  showSharedPlanPreview(res.plan);
+  return true;
+}
+
+/* =========================================================
+   PARTIAL BACKUP — the user picks which data goes into the file.
+   The file keeps the normal backup format plus "partial": true, so
+   "Importa e unisci backup" reads it with the same preview.
+   ========================================================= */
+const PARTIAL_BACKUP_SECTIONS = [
+  { key: "plans", label: "Schede di allenamento", count: () => state.plans.length },
+  { key: "goals", label: "Obiettivi", count: () => state.goals.length },
+  { key: "journal", label: "Diario", count: () => state.journal.length },
+  { key: "techNotes", label: "Note tecniche", count: () => state.techNotes.length },
+  { key: "maxLifts", label: "Massimali", count: () => state.maxLifts.length },
+  { key: "calendar", label: "Calendario", count: () => countCalendarEntries(state.calendar) },
+  { key: "weeklySchedule", label: "Settimana tipo", count: () => countWeeklyScheduleDays(state.weeklySchedule) },
+  { key: "progress", label: "Progressi delle sessioni", count: () => countProgressEntries(getProgressSnapshot()) },
+  { key: "exerciseHistory", label: "Storico esercizi (ultima volta)", count: () => Object.keys(state.exerciseHistory || {}).length },
+  { key: "sessions", label: "Storico sessioni", count: () => (state.sessions || []).length },
+  { key: "settings", label: "Impostazioni", count: () => countBackupSettings(getSettingsSnapshot()) },
+  { key: "reminderSettings", label: "Promemoria allenamento", count: () => { try { return localStorage.getItem(K_REM_SETTINGS) === null ? 0 : 1; } catch (e) { return 0; } } }
+];
+function buildPartialBackupPayload(keys) {
+  saveProgress();
+  const set = new Set(keys);
+  const payload = { app: "MyCalisthenicsApp", version: 2, partial: true, exportedAt: new Date().toISOString(), sections: keys.slice() };
+  if (set.has("plans")) { payload.plans = state.plans; payload.planGroupOrder = state.planGroupOrder; payload.lastPlanId = state.currentPlanId; }
+  if (set.has("goals")) payload.goals = state.goals;
+  if (set.has("journal")) payload.journal = state.journal;
+  if (set.has("techNotes")) payload.techNotes = state.techNotes;
+  if (set.has("maxLifts")) { payload.maxLifts = state.maxLifts; payload.maxLiftOrder = state.maxLiftOrder; }
+  if (set.has("calendar")) payload.calendar = state.calendar;
+  if (set.has("weeklySchedule")) payload.weeklySchedule = state.weeklySchedule;
+  if (set.has("progress")) payload.progress = getProgressSnapshot();
+  if (set.has("exerciseHistory")) payload.exerciseHistory = state.exerciseHistory;
+  if (set.has("sessions")) payload.sessions = state.sessions;
+  if (set.has("settings")) payload.settings = getSettingsSnapshot();
+  if (set.has("reminderSettings")) payload.reminderSettings = getReminderSettings();
+  return payload;
+}
+function exportPartialBackup(keys) {
+  if (!keys || !keys.length) { toast("Scegli almeno un dato da esportare."); return false; }
+  const payload = buildPartialBackupPayload(keys);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "mycalisthenicsapp-backup-parziale-" + todayIso() + ".json";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  localStorage.setItem(K_LAST_BACKUP_EXPORT, payload.exportedAt);
+  renderBackupStatus();
+  toast("Backup parziale scaricato.");
+  return true;
+}
+function openPartialBackupSheet() {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Backup parziale"));
+  content.appendChild(el("div", "gen-hint", "Scegli i dati da mettere nel file. Il numero a destra dice quanti elementi includi. Il file si importa con «Importa e unisci backup»."));
+  const list = el("div", "partial-list");
+  const boxes = [];
+  PARTIAL_BACKUP_SECTIONS.forEach(sec => {
+    const n = sec.count();
+    const row = el("label", "partial-row" + (n ? "" : " zero"));
+    const cb = document.createElement("input"); cb.type = "checkbox"; cb.value = sec.key; cb.checked = n > 0; cb.disabled = n === 0;
+    const text = el("span", "partial-text");
+    const name = el("span", "partial-name"); name.textContent = sec.label;
+    const count = el("span", "partial-count"); count.textContent = n === 0 ? "nessun dato" : String(n);
+    text.appendChild(name); text.appendChild(count);
+    row.appendChild(cb); row.appendChild(text);
+    list.appendChild(row);
+    boxes.push(cb);
+  });
+  content.appendChild(list);
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", "Annulla"); cancelBtn.type = "button"; cancelBtn.addEventListener("click", closeSheet);
+  const okBtn = el("button", "btn-primary", "Esporta"); okBtn.type = "button";
+  okBtn.addEventListener("click", () => {
+    const keys = boxes.filter(b => b.checked && !b.disabled).map(b => b.value);
+    if (!keys.length) { toast("Scegli almeno un dato da esportare."); return; }
+    closeSheet();
+    exportPartialBackup(keys);
+  });
+  actions.appendChild(cancelBtn); actions.appendChild(okBtn); content.appendChild(actions);
+  openSheet();
+}
+
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", () => { navigator.serviceWorker.register("service-worker.js").catch(() => {}); });
@@ -7735,6 +8067,7 @@ function init() {
   wireAutoBackup();
   registerServiceWorker();
   initRouting();
+  handleShareUrl();
   renderDrawer();
   wireViewPersistence();
   initReminderEngine();

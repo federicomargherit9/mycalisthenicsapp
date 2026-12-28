@@ -1426,6 +1426,66 @@ main[id^="view-"] {
 .import-preview-row strong { font-family: var(--font-mono); font-weight: 700; font-size: 13.5px; color: var(--ink); }
 .import-preview-row.zero strong { color: var(--ink-3); }
 
+/* ===== Share a plan + partial backup ===== */
+.share-plan-card {
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.share-plan-title { font-weight: 700; font-size: 16px; line-height: 1.3; color: var(--ink); overflow-wrap: anywhere; }
+.share-plan-meta { margin-top: 2px; font-family: var(--font-mono); font-weight: 500; font-size: 12.5px; color: var(--ink-3); }
+.share-plan-hint { margin: 10px 0; }
+.share-link-text {
+  width: 100%;
+  min-height: 92px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-weight: 500;
+  font-size: 12px;
+  line-height: 1.45;
+  word-break: break-all;
+  resize: none;
+}
+.share-link-len { margin: 8px 0 0; }
+.share-link-msg { margin: 8px 0 0; color: var(--ink-3); }
+.share-link-msg:empty { display: none; }
+.share-link-msg.err { color: var(--danger); font-weight: 600; }
+.share-dup-note { color: var(--tag-cardio); }
+.partial-list {
+  margin-top: 6px;
+  padding: 2px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.partial-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+}
+.partial-row:last-child { border-bottom: none; }
+.partial-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.partial-text { flex: 1; display: flex; justify-content: space-between; align-items: baseline; gap: 10px; min-width: 0; }
+.partial-name { font-size: 14px; font-weight: 600; color: var(--ink); }
+.partial-count { font-family: var(--font-mono); font-weight: 500; font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.partial-row.zero { cursor: default; }
+.partial-row.zero .partial-name, .partial-row.zero .partial-count { color: var(--ink-3); }
+
 .empty-state { text-align: center; padding: 56px 20px; color: var(--ink-3); }
 .empty-state h3 { color: var(--ink); font-size: 22px; margin-bottom: 6px; }
 .playlist-empty { padding: 20px 14px; color: var(--ink-3); font-size: 13.5px; text-align: center; }
@@ -1787,6 +1847,20 @@ exercise-progression, .exercise-criterion { display: block; }
   font-size: 13.5px;
 }
 .focus-exit-btn:active { opacity: 0.85; }
+.focus-quiet-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -4px 0 12px;
+  padding: 9px 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink-2);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+.focus-quiet-note .ico { width: 17px; height: 17px; color: var(--ink-3); }
 .focus-mode .plan-title-block { margin-bottom: 12px; }
 .focus-mode .plan-title-block h1 {
   font-family: var(--font-mono);
