@@ -27,6 +27,9 @@ const K_AUTO_BACKUP_ENABLED = "mca_auto_backup_enabled";
 const K_AUTO_BACKUP_LAST = "mca_auto_backup_last";
 const K_AUTO_BACKUP_FOLDER = "mca_auto_backup_folder";
 const K_AUTO_BACKUP_SNOOZE = "mca_auto_backup_snooze";
+const K_AI_DRAFT_TEXT = "mca_ai_builder_text";
+const K_AI_DRAFT_JSON = "mca_ai_builder_json";
+const K_AI_PANEL_OPEN = "mca_ai_builder_open";
 
 /* =========================================================
    MOTIVATIONAL QUOTES
@@ -2628,34 +2631,65 @@ function wireTimer() {
    ========================================================= */
 const PLAN_GROUP_PRESETS = ["Skills", "Braccia", "Schiena", "Gambe", "Core", "Full body", "Generale"];
 
+function commitSettingsPlanOrder() {
+  const list = $("#settingsPlansList");
+  if (!list) return;
+  const blocks = Array.from(list.querySelectorAll(":scope > .group-block"));
+  const visibleGroups = blocks.map(b => b.dataset.group).filter(Boolean);
+  // Groups not shown (for example groups with only archived plans) keep their order at the end.
+  state.planGroupOrder = visibleGroups.concat(state.planGroupOrder.filter(g => !visibleGroups.includes(g)));
+  const activePlans = [];
+  blocks.forEach(b => {
+    b.querySelectorAll(":scope > .group-plans > .card-row").forEach(row => {
+      const p = state.plans.find(x => x.id === row.dataset.planId);
+      if (p && !activePlans.includes(p)) activePlans.push(p);
+    });
+  });
+  state.plans.forEach(p => { if (!p.archived && !activePlans.includes(p)) activePlans.push(p); });
+  const archived = state.plans.filter(p => p.archived);
+  state.plans = activePlans.concat(archived);
+  savePlans();
+  savePlanGroupOrder();
+  renderSettingsPlans();
+  renderDrawer();
+}
+
 function renderSettingsPlans() {
   const list = $("#settingsPlansList");
   list.innerHTML = "";
   const groups = orderedGroups();
-  groups.forEach((g, gIdx) => {
+  groups.forEach((g) => {
+    const groupBlock = el("div", "group-block");
+    groupBlock.dataset.group = g;
     const groupHeader = el("div", "group-header-row");
-    groupHeader.appendChild(el("span", "", escapeHtml(g)));
-    const groupReorder = el("div", "reorder-btns");
-    const gUp = el("button", "", "▲"); gUp.title = "Sposta gruppo su"; gUp.setAttribute("aria-label", "Sposta gruppo " + g + " su");
-    gUp.addEventListener("click", () => moveGroup(gIdx, -1));
-    const gDown = el("button", "", "▼"); gDown.title = "Sposta gruppo giù"; gDown.setAttribute("aria-label", "Sposta gruppo " + g + " giù");
-    gDown.addEventListener("click", () => moveGroup(gIdx, 1));
-    groupReorder.appendChild(gUp); groupReorder.appendChild(gDown);
-    groupHeader.appendChild(groupReorder);
-    list.appendChild(groupHeader);
-    const groupPlans = state.plans.filter(p => p.group === g && !p.archived);
-    groupPlans.forEach((p) => {
+    const gHandle = makeDragHandle("Trascina per spostare il gruppo " + g);
+    groupHeader.appendChild(gHandle);
+    groupHeader.appendChild(el("span", "group-name", escapeHtml(g)));
+    groupBlock.appendChild(groupHeader);
+    const groupPlans = el("div", "group-plans");
+    groupBlock.appendChild(groupPlans);
+    list.appendChild(groupBlock);
+    wireDragSort(gHandle, groupBlock, {
+      axis: "y",
+      onMove: (slot, x, y) => sortMoveAlong(slot, list, ":scope > .group-block", "y", y),
+      onCommit: commitSettingsPlanOrder,
+      onNudge: (dir) => nudgeItemInList(groupBlock, list.querySelectorAll(":scope > .group-block"), dir, commitSettingsPlanOrder)
+    });
+    const groupPlansArr = state.plans.filter(p => p.group === g && !p.archived);
+    groupPlansArr.forEach((p) => {
       const globalIdx = state.plans.indexOf(p);
       const totalEx = p.phases.reduce((s, ph) => s + ph.exercises.length, 0);
       const row = el("div", "card-row");
+      row.dataset.planId = p.id;
       row.innerHTML = `<div class="r-info"><div class="r-title">${escapeHtml(p.title)}</div><div class="r-sub">${p.phases.length} fasi · ${totalEx} esercizi</div></div>`;
-      const reorder = el("div", "reorder-btns");
-      const up = el("button", "", "▲"); up.title = "Sposta scheda su"; up.setAttribute("aria-label", "Sposta scheda " + p.title + " su");
-      up.addEventListener("click", () => movePlan(globalIdx, -1));
-      const down = el("button", "", "▼"); down.title = "Sposta scheda giù"; down.setAttribute("aria-label", "Sposta scheda " + p.title + " giù");
-      down.addEventListener("click", () => movePlan(globalIdx, 1));
-      reorder.appendChild(up); reorder.appendChild(down);
-      row.appendChild(reorder);
+      const pHandle = makeDragHandle("Trascina per spostare la scheda " + p.title);
+      row.insertBefore(pHandle, row.firstChild);
+      wireDragSort(pHandle, row, {
+        axis: "y",
+        onMove: (slot, x, y) => sortMoveAlong(slot, groupPlans, ":scope > .card-row", "y", y),
+        onCommit: commitSettingsPlanOrder,
+        onNudge: (dir) => nudgeItemInList(row, groupPlans.querySelectorAll(":scope > .card-row"), dir, commitSettingsPlanOrder)
+      });
       const actions = el("div", "r-actions");
       const editBtn = el("button", "icon-mini", "✎"); editBtn.title = "Modifica scheda"; editBtn.setAttribute("aria-label", "Modifica scheda " + p.title);
       editBtn.addEventListener("click", () => openPlanForm(p.id));
@@ -2697,7 +2731,7 @@ function renderSettingsPlans() {
       });
       actions.appendChild(editBtn); actions.appendChild(dupBtn); actions.appendChild(archBtn); actions.appendChild(delBtn);
       row.appendChild(actions);
-      list.appendChild(row);
+      groupPlans.appendChild(row);
     });
   });
 }
@@ -2735,26 +2769,6 @@ function renderSettingsArchive() {
     list.appendChild(row);
   });
 }
-function movePlan(idx, dir) {
-  const newIdx = idx + dir;
-  if (newIdx < 0 || newIdx >= state.plans.length) return;
-  const [p] = state.plans.splice(idx, 1);
-  state.plans.splice(newIdx, 0, p);
-  savePlans(); renderSettingsPlans(); renderDrawer();
-}
-function moveGroup(idx, dir) {
-  const groups = orderedGroups();
-  const newIdx = idx + dir;
-  if (newIdx < 0 || newIdx >= groups.length) return;
-  const fullOrder = state.planGroupOrder.filter(g => groups.includes(g));
-  const [g] = fullOrder.splice(idx, 1);
-  fullOrder.splice(newIdx, 0, g);
-  // merge back any group names not currently present in plans, preserving their relative spot
-  const merged = state.planGroupOrder.filter(g2 => !groups.includes(g2));
-  state.planGroupOrder = fullOrder.concat(merged);
-  savePlanGroupOrder(); renderSettingsPlans(); renderDrawer();
-}
-
 function buildCircuitEditor(circuit, exBlock) {
   const nf = el("div", "field", "<label>Titolo circuito</label>");
   const ni = el("input"); ni.type = "text"; ni.value = circuit.name; ni.placeholder = "Es. Circuito gambe";
@@ -2786,29 +2800,33 @@ function buildCircuitEditor(circuit, exBlock) {
   const stepsWrap = el("div");
   exBlock.appendChild(stepsWrap);
 
+  function commitStepsOrder() {
+    const blocks = Array.from(stepsWrap.querySelectorAll(":scope > .cstep-block"));
+    const byId = new Map();
+    (circuit.steps || []).forEach(s => byId.set(s.id, s));
+    const ordered = [];
+    blocks.forEach(b => { const st = byId.get(b.dataset.stepId); if (st && !ordered.includes(st)) ordered.push(st); });
+    (circuit.steps || []).forEach(s => { if (!ordered.includes(s)) ordered.push(s); });
+    circuit.steps = ordered;
+    renderSteps();
+  }
   function renderSteps() {
     stepsWrap.innerHTML = "";
     if (!circuit.steps) circuit.steps = [];
     circuit.steps.forEach((st, sIdx) => {
-      const stBlock = el("div", "subblock"); stBlock.style.background = "var(--surface-2)";
+      const stBlock = el("div", "subblock cstep-block"); stBlock.style.background = "var(--surface-2)";
+      stBlock.dataset.stepId = st.id;
       const stHeader = el("div", "subblock-header");
       stHeader.innerHTML = `<span>Esercizio ${sIdx + 1} del circuito</span>`;
       const stActions = el("div", "subblock-header-actions");
-      const stReorder = el("div", "reorder-btns");
-      const stUp = el("button", "", "▲"); stUp.title = "Sposta esercizio su"; stUp.setAttribute("aria-label", "Sposta esercizio del circuito su");
-      stUp.addEventListener("click", () => {
-        if (sIdx <= 0) return;
-        const [moved] = circuit.steps.splice(sIdx, 1); circuit.steps.splice(sIdx - 1, 0, moved);
-        renderSteps();
+      const stHandle = makeDragHandle("Trascina per spostare l'esercizio " + (sIdx + 1) + " del circuito");
+      stActions.appendChild(stHandle);
+      wireDragSort(stHandle, stBlock, {
+        axis: "y",
+        onMove: (slot, x, y) => sortMoveWithin(slot, stepsWrap, ":scope > .cstep-block", "y", y),
+        onCommit: commitStepsOrder,
+        onNudge: (dir) => nudgeItemInList(stBlock, stepsWrap.querySelectorAll(":scope > .cstep-block"), dir, commitStepsOrder)
       });
-      const stDown = el("button", "", "▼"); stDown.title = "Sposta esercizio giù"; stDown.setAttribute("aria-label", "Sposta esercizio del circuito giù");
-      stDown.addEventListener("click", () => {
-        if (sIdx >= circuit.steps.length - 1) return;
-        const [moved] = circuit.steps.splice(sIdx, 1); circuit.steps.splice(sIdx + 1, 0, moved);
-        renderSteps();
-      });
-      stReorder.appendChild(stUp); stReorder.appendChild(stDown);
-      stActions.appendChild(stReorder);
       const stRm = el("button", "mini-remove", "Rimuovi");
       stRm.addEventListener("click", () => { circuit.steps.splice(sIdx, 1); renderSteps(); });
       stActions.appendChild(stRm);
@@ -2869,10 +2887,44 @@ function openPlanForm(planId) {
   const phasesWrap = el("div");
   content.appendChild(phasesWrap);
 
+  function moveExerciseBlock(exBlock, x, y) {
+    // Find the phase under the finger (skip the dragged block itself), then place the block inside it.
+    const els = document.elementsFromPoint(x, y);
+    let listEl = null;
+    for (const node of els) {
+      if (exBlock.contains(node)) continue;
+      const ph = node.closest ? node.closest(".phase-block") : null;
+      if (ph && phasesWrap.contains(ph)) { listEl = ph.querySelector(".phase-ex-list"); if (listEl) break; }
+    }
+    if (listEl) sortMoveWithin(exBlock, listEl, ":scope > .ex-block", "y", y);
+  }
+  function commitExerciseOrder() {
+    const allEx = [];
+    plan.phases.forEach(ph => ph.exercises.forEach(x => allEx.push(x)));
+    const byId = new Map();
+    allEx.forEach(x => byId.set(x.id, x));
+    const seen = new Set();
+    const lists = [];
+    phasesWrap.querySelectorAll(".phase-block").forEach(block => {
+      const pIdx = parseInt(block.dataset.phaseIdx, 10);
+      if (isNaN(pIdx) || !plan.phases[pIdx]) return;
+      const ordered = [];
+      block.querySelectorAll(":scope > .phase-ex-list > .ex-block").forEach(eb => {
+        const ex = byId.get(eb.dataset.exId);
+        if (ex && !seen.has(ex.id)) { seen.add(ex.id); ordered.push(ex); }
+      });
+      lists[pIdx] = ordered;
+    });
+    plan.phases.forEach((ph, i) => { ph.exercises = lists[i] || []; });
+    allEx.forEach(x => { if (!seen.has(x.id)) plan.phases[plan.phases.length - 1].exercises.push(x); });
+    renderPhases();
+  }
+
   function renderPhases() {
     phasesWrap.innerHTML = "";
     plan.phases.forEach((phase, pIdx) => {
-      const block = el("div", "subblock");
+      const block = el("div", "subblock phase-block");
+      block.dataset.phaseIdx = String(pIdx);
       const header = el("div", "subblock-header");
       header.innerHTML = `<span>FASE ${pIdx + 1}</span>`;
       const rm = el("button", "mini-remove", "Rimuovi fase");
@@ -2884,38 +2936,23 @@ function openPlanForm(planId) {
       nameInput.addEventListener("input", () => phase.name = nameInput.value);
       nameField.appendChild(nameInput); block.appendChild(nameField);
 
+      const exList = el("div", "phase-ex-list");
+      block.appendChild(exList);
+
       phase.exercises.forEach((ex, eIdx) => {
-        const exBlock = el("div", "subblock"); exBlock.style.background = "var(--surface-3)";
+        const exBlock = el("div", "subblock ex-block"); exBlock.style.background = "var(--surface-3)";
+        exBlock.dataset.exId = ex.id;
         const exHeader = el("div", "subblock-header");
         exHeader.innerHTML = `<span>${ex.type === "circuit" ? "Circuito" : "Esercizio"} ${eIdx + 1}</span>`;
         const exHeaderActions = el("div", "subblock-header-actions");
-        const exReorder = el("div", "reorder-btns");
-        const exUp = el("button", "", "▲"); exUp.title = "Sposta esercizio su"; exUp.setAttribute("aria-label", "Sposta esercizio " + (eIdx + 1) + " su");
-        exUp.addEventListener("click", () => {
-          if (eIdx > 0) {
-            const [moved] = phase.exercises.splice(eIdx, 1);
-            phase.exercises.splice(eIdx - 1, 0, moved);
-          } else if (pIdx > 0) {
-            // first exercise of this phase: move to the end of the previous phase
-            const [moved] = phase.exercises.splice(eIdx, 1);
-            plan.phases[pIdx - 1].exercises.push(moved);
-          } else return;
-          renderPhases();
+        const exHandle = makeDragHandle("Trascina per spostare " + (ex.type === "circuit" ? "il circuito " : "l'esercizio ") + (eIdx + 1));
+        exHeaderActions.appendChild(exHandle);
+        wireDragSort(exHandle, exBlock, {
+          axis: "y",
+          onMove: (slot, x, y) => moveExerciseBlock(slot, x, y),
+          onCommit: commitExerciseOrder,
+          onNudge: (dir) => nudgeItemInList(exBlock, phasesWrap.querySelectorAll(".ex-block"), dir, commitExerciseOrder)
         });
-        const exDown = el("button", "", "▼"); exDown.title = "Sposta esercizio giù"; exDown.setAttribute("aria-label", "Sposta esercizio " + (eIdx + 1) + " giù");
-        exDown.addEventListener("click", () => {
-          if (eIdx < phase.exercises.length - 1) {
-            const [moved] = phase.exercises.splice(eIdx, 1);
-            phase.exercises.splice(eIdx + 1, 0, moved);
-          } else if (pIdx < plan.phases.length - 1) {
-            // last exercise of this phase: move to the start of the next phase
-            const [moved] = phase.exercises.splice(eIdx, 1);
-            plan.phases[pIdx + 1].exercises.unshift(moved);
-          } else return;
-          renderPhases();
-        });
-        exReorder.appendChild(exUp); exReorder.appendChild(exDown);
-        exHeaderActions.appendChild(exReorder);
         const rmEx = el("button", "mini-remove", "Rimuovi");
         rmEx.addEventListener("click", () => { phase.exercises.splice(eIdx, 1); renderPhases(); });
         exHeaderActions.appendChild(rmEx);
@@ -2923,7 +2960,7 @@ function openPlanForm(planId) {
 
         if (ex.type === "circuit") {
           buildCircuitEditor(ex, exBlock);
-          block.appendChild(exBlock);
+          exList.appendChild(exBlock);
           return;
         }
 
@@ -3129,7 +3166,7 @@ function openPlanForm(planId) {
         noteI.addEventListener("input", () => ex.note = noteI.value);
         noteF.appendChild(noteI); exBlock.appendChild(noteF);
 
-        block.appendChild(exBlock);
+        exList.appendChild(exBlock);
       });
 
       const addExBtn = el("button", "btn-add", "+ Aggiungi esercizio");
@@ -3906,6 +3943,19 @@ function openNoteForm(noteId) {
    searchable by title. New notes go to the top of the list.
    ========================================================= */
 let techNotesQuery = "";
+function commitTechNoteOrder() {
+  const list = $("#techNotesList");
+  if (!list) return;
+  const ordered = [];
+  list.querySelectorAll(":scope > .note-card").forEach(card => {
+    const note = state.techNotes.find(n => n.id === card.dataset.noteId);
+    if (note && !ordered.includes(note)) ordered.push(note);
+  });
+  state.techNotes.forEach(n => { if (!ordered.includes(n)) ordered.push(n); });
+  state.techNotes = ordered;
+  saveTechNotes();
+  renderTechNotes();
+}
 function renderTechNotes() {
   const list = $("#techNotesList"); list.innerHTML = "";
   const q = techNotesQuery.trim().toLowerCase();
@@ -3915,16 +3965,19 @@ function renderTechNotes() {
     return;
   }
   filtered.forEach(n => {
-    const globalIdx = state.techNotes.indexOf(n);
     const card = el("div", "note-card");
+    card.dataset.noteId = n.id;
     card.innerHTML = `<div class="n-head"><div class="n-title">${escapeHtml(n.title)}</div><div class="n-date">${fmtDate(n.date)}</div></div><div class="n-body">${escapeHtml(n.body)}</div>`;
     const actions = el("div", "n-actions");
     if (!q) {
-      const up = el("button", "", "▲"); up.title = "Sposta nota su"; up.setAttribute("aria-label", "Sposta nota " + n.title + " su");
-      up.addEventListener("click", () => moveTechNote(globalIdx, -1));
-      const down = el("button", "", "▼"); down.title = "Sposta nota giù"; down.setAttribute("aria-label", "Sposta nota " + n.title + " giù");
-      down.addEventListener("click", () => moveTechNote(globalIdx, 1));
-      actions.appendChild(up); actions.appendChild(down);
+      const handle = makeDragHandle("Trascina per spostare la nota " + n.title);
+      actions.appendChild(handle);
+      wireDragSort(handle, card, {
+        axis: "y",
+        onMove: (slot, x, y) => sortMoveAlong(slot, list, ":scope > .note-card", "y", y),
+        onCommit: commitTechNoteOrder,
+        onNudge: (dir) => nudgeItemInList(card, list.querySelectorAll(":scope > .note-card"), dir, commitTechNoteOrder)
+      });
     }
     const editBtn = el("button", "", "Modifica"); editBtn.addEventListener("click", () => openTechNoteForm(n.id));
     const delBtn = el("button", "", "Elimina");
@@ -3933,13 +3986,6 @@ function renderTechNotes() {
     card.appendChild(actions);
     list.appendChild(card);
   });
-}
-function moveTechNote(idx, dir) {
-  const newIdx = idx + dir;
-  if (newIdx < 0 || newIdx >= state.techNotes.length) return;
-  const [n] = state.techNotes.splice(idx, 1);
-  state.techNotes.splice(newIdx, 0, n);
-  saveTechNotes(); renderTechNotes();
 }
 function openTechNoteForm(noteId) {
   const editing = !!noteId;
@@ -3997,36 +4043,44 @@ function renderMaxLifts() {
   renderMaxLiftContent();
 }
 
+function commitMaxLiftOrder() {
+  const row = $("#maxLiftChipRow");
+  if (!row) return;
+  const names = Array.from(row.querySelectorAll(".reorder-chip")).map(c => c.dataset.liftName).filter(Boolean);
+  if (!names.length) return;
+  const shown = new Set(names);
+  state.maxLiftOrder = names.concat(state.maxLiftOrder.filter(n => !shown.has(n)));
+  saveMaxLiftOrder();
+  renderMaxLiftChips();
+}
 function renderMaxLiftChips() {
   const row = $("#maxLiftChipRow");
   row.innerHTML = "";
   const allChip = el("button", "chip" + (selectedMaxLiftExercise === "Tutti" ? " active" : ""), "Tutti");
   allChip.addEventListener("click", () => { if (maxLiftReorderMode) return; selectedMaxLiftExercise = "Tutti"; maxLiftShowAll = false; expandedMaxLiftId = null; renderMaxLifts(); });
   row.appendChild(allChip);
-  state.maxLiftOrder.forEach((name, idx) => {
+  state.maxLiftOrder.forEach((name) => {
     if (!state.maxLifts.some(e => e.exercise === name)) return; // hide exercises with no entries left
-    const chip = el(maxLiftReorderMode ? "div" : "button", "chip" + (selectedMaxLiftExercise === name ? " active" : ""));
-    chip.appendChild(document.createTextNode(name));
-    if (!maxLiftReorderMode) chip.addEventListener("click", () => { selectedMaxLiftExercise = name; maxLiftShowAll = false; expandedMaxLiftId = null; renderMaxLifts(); });
     if (maxLiftReorderMode) {
-      const moveWrap = el("div", "chip-move-btns");
-      const leftBtn = el("button", "", "◀"); leftBtn.type = "button"; leftBtn.title = "Sposta " + name + " a sinistra"; leftBtn.setAttribute("aria-label", "Sposta " + name + " a sinistra");
-      leftBtn.addEventListener("click", (e) => { e.stopPropagation(); moveMaxLiftExercise(idx, -1); });
-      const rightBtn = el("button", "", "▶"); rightBtn.type = "button"; rightBtn.title = "Sposta " + name + " a destra"; rightBtn.setAttribute("aria-label", "Sposta " + name + " a destra");
-      rightBtn.addEventListener("click", (e) => { e.stopPropagation(); moveMaxLiftExercise(idx, 1); });
-      moveWrap.appendChild(leftBtn); moveWrap.appendChild(rightBtn);
-      chip.appendChild(moveWrap);
+      const chip = el("div", "chip reorder-chip" + (selectedMaxLiftExercise === name ? " active" : ""));
+      chip.dataset.liftName = name;
+      const handle = makeDragHandle("Trascina per spostare " + name, "chip-handle");
+      chip.appendChild(handle);
+      chip.appendChild(el("span", "chip-label", escapeHtml(name)));
+      wireDragSort(handle, chip, {
+        axis: "x",
+        onMove: (slot, x) => sortMoveAlong(slot, row, ".reorder-chip", "x", x),
+        onCommit: commitMaxLiftOrder,
+        onNudge: (dir) => nudgeItemInList(chip, row.querySelectorAll(".reorder-chip"), dir, commitMaxLiftOrder)
+      });
+      row.appendChild(chip);
+      return;
     }
+    const chip = el("button", "chip" + (selectedMaxLiftExercise === name ? " active" : ""));
+    chip.appendChild(document.createTextNode(name));
+    chip.addEventListener("click", () => { selectedMaxLiftExercise = name; maxLiftShowAll = false; expandedMaxLiftId = null; renderMaxLifts(); });
     row.appendChild(chip);
   });
-}
-function moveMaxLiftExercise(idx, dir) {
-  const newIdx = idx + dir;
-  if (newIdx < 0 || newIdx >= state.maxLiftOrder.length) return;
-  const [n] = state.maxLiftOrder.splice(idx, 1);
-  state.maxLiftOrder.splice(newIdx, 0, n);
-  saveMaxLiftOrder();
-  renderMaxLiftChips();
 }
 
 function renderMaxLiftContent() {
@@ -4197,6 +4251,535 @@ function openMaxLiftForm(entryId) {
   });
   actions.appendChild(cancelBtn); actions.appendChild(saveBtn); content.appendChild(actions);
   openSheet();
+}
+
+/* =========================================================
+   DRAG TO REORDER — the ⠿ handle replaces the old arrow buttons.
+   Pointer events cover touch, mouse and pen. When a drag starts the item
+   leaves the list, floats above everything and follows the finger; a dashed
+   placeholder marks the drop slot and moves live in the DOM. On release the
+   item glides into the slot, then onCommit() reads the final order from the
+   DOM. Arrow keys on a focused handle move the item by one step.
+   ========================================================= */
+let activeDrag = null;
+
+function makeDragHandle(label, extraClass) {
+  const h = el("button", "drag-handle" + (extraClass ? " " + extraClass : ""), "⠿");
+  h.type = "button";
+  h.title = "Trascina per spostare";
+  h.setAttribute("aria-label", label || "Trascina per spostare");
+  return h;
+}
+
+function findDragScrollBox(item, axis) {
+  let node = item.parentElement;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const cs = getComputedStyle(node);
+    if (axis === "x") {
+      if (/(auto|scroll)/.test(cs.overflowX) && node.scrollWidth > node.clientWidth + 1) return node;
+    } else if (/(auto|scroll)/.test(cs.overflowY) && node.scrollHeight > node.clientHeight + 1) {
+      return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/* Moves `item` before the first node of `nodes` whose midpoint is past `pos`,
+   or after the last node when `pos` is beyond all of them. */
+function placeItemByPos(item, nodes, pos, axis, listEl) {
+  const candidates = Array.from(nodes).filter(n => n && n !== item);
+  let before = null;
+  for (const n of candidates) {
+    const r = n.getBoundingClientRect();
+    const mid = axis === "x" ? r.left + r.width / 2 : r.top + r.height / 2;
+    if (pos < mid) { before = n; break; }
+  }
+  if (before) {
+    const parent = listEl || before.parentNode;
+    if (!parent) return;
+    if (item.parentNode === parent && item.nextElementSibling === before) return;
+    parent.insertBefore(item, before);
+  } else {
+    const last = candidates[candidates.length - 1];
+    const parent = listEl || (last && last.parentNode);
+    if (!parent) return;
+    if (item.parentNode === parent && item === parent.lastElementChild) return;
+    parent.appendChild(item);
+  }
+}
+function sortMoveAlong(item, root, itemSelector, axis, pos) {
+  placeItemByPos(item, root.querySelectorAll(itemSelector), pos, axis, null);
+}
+function sortMoveWithin(item, listEl, itemSelector, axis, pos) {
+  placeItemByPos(item, listEl.querySelectorAll(itemSelector), pos, axis, listEl);
+}
+
+function nudgeItemInList(item, nodes, dir, commit) {
+  const arr = Array.from(nodes);
+  const i = arr.indexOf(item);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= arr.length) return;
+  const other = arr[j];
+  if (!other || !other.parentNode) return;
+  if (dir > 0) other.parentNode.insertBefore(item, other.nextSibling);
+  else other.parentNode.insertBefore(item, other);
+  commit();
+}
+
+function wireDragSort(handle, item, opts) {
+  const axis = opts.axis === "x" ? "x" : "y";
+  handle.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    if (activeDrag) return;
+    ev.preventDefault();
+    const pointerId = ev.pointerId;
+    try { handle.setPointerCapture(pointerId); } catch (e) {}
+    activeDrag = { item };
+    const scrollBox = findDragScrollBox(item, axis);
+    const startX = ev.clientX, startY = ev.clientY;
+    let lastX = startX, lastY = startY;
+    let started = false, finished = false, rafId = 0, dirty = false;
+    let placeholder = null, startRect = null, savedCss = "", curDx = 0, curDy = 0;
+
+    function lift() {
+      startRect = item.getBoundingClientRect();
+      const cs = getComputedStyle(item);
+      savedCss = item.style.cssText;
+      placeholder = el("div", "drag-placeholder");
+      placeholder.style.width = startRect.width + "px";
+      placeholder.style.height = startRect.height + "px";
+      placeholder.style.marginTop = cs.marginTop;
+      placeholder.style.marginBottom = cs.marginBottom;
+      if (cs.borderRadius && cs.borderRadius !== "0px") placeholder.style.borderRadius = cs.borderRadius;
+      item.parentNode.insertBefore(placeholder, item);
+      document.body.appendChild(item);
+      item.classList.add("drag-lifted");
+      item.style.left = startRect.left + "px";
+      item.style.top = startRect.top + "px";
+      item.style.width = startRect.width + "px";
+      item.style.height = startRect.height + "px";
+      item.style.transform = "translate3d(0px, 0px, 0) scale(1.02)";
+      handle.classList.add("active");
+      document.body.classList.add("drag-sorting");
+      rafId = requestAnimationFrame(tick);
+    }
+    function applyTransform() {
+      if (!placeholder) return;
+      const dx = lastX - startX, dy = lastY - startY;
+      if (dx === curDx && dy === curDy) return;
+      curDx = dx; curDy = dy;
+      item.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(1.02)`;
+    }
+    function tick() {
+      rafId = 0;
+      if (finished || !activeDrag || activeDrag.item !== item) return;
+      applyTransform();
+      let scrolled = false;
+      if (scrollBox) {
+        const r = scrollBox.getBoundingClientRect();
+        const EDGE = 72, MAX = 20;
+        if (axis === "y") {
+          if (lastY < r.top + EDGE && scrollBox.scrollTop > 0) {
+            scrollBox.scrollTop -= Math.max(2, Math.ceil(MAX * (1 - Math.max(0, lastY - r.top) / EDGE)));
+            scrolled = true;
+          } else if (lastY > r.bottom - EDGE && scrollBox.scrollTop + scrollBox.clientHeight < scrollBox.scrollHeight - 1) {
+            scrollBox.scrollTop += Math.max(2, Math.ceil(MAX * (1 - Math.max(0, r.bottom - lastY) / EDGE)));
+            scrolled = true;
+          }
+        } else {
+          if (lastX < r.left + EDGE && scrollBox.scrollLeft > 0) {
+            scrollBox.scrollLeft -= Math.max(2, Math.ceil(MAX * (1 - Math.max(0, lastX - r.left) / EDGE)));
+            scrolled = true;
+          } else if (lastX > r.right - EDGE && scrollBox.scrollLeft + scrollBox.clientWidth < scrollBox.scrollWidth - 1) {
+            scrollBox.scrollLeft += Math.max(2, Math.ceil(MAX * (1 - Math.max(0, r.right - lastX) / EDGE)));
+            scrolled = true;
+          }
+        }
+      }
+      if (placeholder && (dirty || scrolled)) {
+        dirty = false;
+        opts.onMove(placeholder, lastX, lastY);
+      }
+      rafId = requestAnimationFrame(tick);
+    }
+    function onMoveEv(e) {
+      if (e.pointerId !== pointerId) return;
+      lastX = e.clientX; lastY = e.clientY;
+      if (!started) {
+        if (Math.abs(lastX - startX) < 5 && Math.abs(lastY - startY) < 5) return;
+        started = true;
+        lift();
+      }
+      dirty = true;
+    }
+    function restoreItem() {
+      item.style.cssText = savedCss;
+      item.classList.remove("drag-lifted");
+      handle.classList.remove("active");
+      document.body.classList.remove("drag-sorting");
+      if (placeholder && placeholder.parentNode) placeholder.parentNode.replaceChild(item, placeholder);
+      placeholder = null;
+    }
+    function finish(e) {
+      if (e && e.pointerId !== undefined && e.pointerId !== pointerId) return;
+      if (finished || !activeDrag || activeDrag.item !== item) return;
+      finished = true;
+      if (rafId) cancelAnimationFrame(rafId);
+      document.removeEventListener("pointermove", onMoveEv, true);
+      document.removeEventListener("pointerup", finish, true);
+      document.removeEventListener("pointercancel", finish, true);
+      try { handle.releasePointerCapture(pointerId); } catch (err) {}
+      if (!started || !placeholder) {
+        handle.classList.remove("active");
+        document.body.classList.remove("drag-sorting");
+        activeDrag = null;
+        return;
+      }
+      applyTransform();
+      if (dirty) { dirty = false; opts.onMove(placeholder, lastX, lastY); }
+      const pr = placeholder.getBoundingClientRect();
+      const targetDx = pr.left - startRect.left;
+      const targetDy = pr.top - startRect.top;
+      let completed = false;
+      const complete = () => {
+        if (completed) return;
+        completed = true;
+        restoreItem();
+        activeDrag = null;
+        opts.onCommit();
+      };
+      const reduceMotion = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      if (reduceMotion) { complete(); return; }
+      // Glide the floating item into its slot, then save the new order.
+      try {
+        const anim = item.animate([
+          { transform: `translate3d(${curDx}px, ${curDy}px, 0) scale(1.02)` },
+          { transform: `translate3d(${targetDx}px, ${targetDy}px, 0) scale(1)` }
+        ], { duration: 180, easing: "cubic-bezier(0.2, 0.7, 0.2, 1)" });
+        anim.onfinish = complete;
+        anim.oncancel = complete;
+        setTimeout(complete, 320);
+      } catch (err) { complete(); }
+    }
+    // Listen on the document, not on the handle: the drag must keep following
+    // the finger even when the pointer leaves the handle.
+    document.addEventListener("pointermove", onMoveEv, true);
+    document.addEventListener("pointerup", finish, true);
+    document.addEventListener("pointercancel", finish, true);
+  });
+  handle.addEventListener("keydown", (ev) => {
+    if (!opts.onNudge) return;
+    const backKey = axis === "x" ? "ArrowLeft" : "ArrowUp";
+    const fwdKey = axis === "x" ? "ArrowRight" : "ArrowDown";
+    if (ev.key !== backKey && ev.key !== fwdKey) return;
+    ev.preventDefault();
+    opts.onNudge(ev.key === fwdKey ? 1 : -1);
+  });
+}
+
+/* =========================================================
+   AI WORKOUT BUILDER — the user describes a workout in words,
+   copies a ready-made prompt for any AI, then pastes the JSON
+   answer back: the app validates it and creates the plan in
+   the right group.
+   ========================================================= */
+function getAiKnownGroups() {
+  const out = [];
+  orderedGroups().forEach(g => { if (g && !out.includes(g)) out.push(g); });
+  state.plans.forEach(p => { if (p && p.group && !out.includes(p.group)) out.push(p.group); });
+  return out;
+}
+
+function buildAiPlanPrompt(userText) {
+  const existing = getAiKnownGroups();
+  const groupList = existing.concat(PLAN_GROUP_PRESETS.filter(g => !existing.includes(g))).join(", ");
+  return [
+    "Sei un preparatore fisico esperto di calisthenics. Trasforma la richiesta qui sotto in UNA scheda di allenamento per l'app MyCalisthenicsApp.",
+    "",
+    "RICHIESTA DELL'UTENTE:",
+    userText.trim(),
+    "",
+    "REGOLE:",
+    "1. Rispondi SOLO con un oggetto JSON valido, senza testo prima o dopo e senza markdown.",
+    "2. Se l'utente non indica serie, ripetizioni, recuperi, giri o durata, scegli tu valori sensati per un praticante di calisthenics e coerenti con l'obiettivo. Non lasciare campi vuoti.",
+    "3. Organizza l'allenamento in fasi ordinate (per esempio Riscaldamento, Forza, Volume, Core, Defaticamento). Ogni fase ha un nome e un elenco di esercizi in ordine di esecuzione.",
+    "4. Usa nomi di esercizi in italiano, chiari e specifici (per esempio \"Trazioni presa prona\", \"Piegamenti\", \"Verticale pancia al muro\").",
+    "5. Tutti i tempi sono in secondi. sets = numero di serie. reps = testo libero (per esempio \"8-10 rip.\", \"20-30s\", \"max hold\", \"12 per lato\").",
+    "6. restSeconds = recupero tra una serie e l'altra dello stesso esercizio. restAfter dell'esercizio = recupero dopo l'esercizio prima del prossimo (0 se è l'ultimo della fase). restAfter della fase = recupero prima della fase successiva (0 per l'ultima fase).",
+    "7. note = consiglio tecnico breve, oppure stringa vuota.",
+    "8. pattern è facoltativo: uno tra \"push\", \"pull\", \"skill\", \"legs\", \"core\".",
+    "9. group = il gruppo più adatto. Preferisci uno dei gruppi già presenti nell'app: " + groupList + ". Se nessuno è adatto, proponi un nome breve in italiano.",
+    "10. title = titolo breve della scheda. estimatedMinutes = durata totale stimata in minuti (numero intero).",
+    "11. Se l'utente descrive un circuito, rappresentalo come esercizio con \"type\": \"circuit\", \"rounds\", \"restBetweenExercises\", \"restBetweenRounds\", \"restAfter\", \"note\" e \"steps\" (ogni passo ha \"name\" e \"reps\").",
+    "12. Se l'utente descrive una progressione per una skill, puoi aggiungere all'esercizio \"progression\": {\"steps\": [\"variante più facile\", \"...\", \"variante più difficile\"], \"current\": 0}. Altrimenti non aggiungerla.",
+    "",
+    "SCHEMA JSON DA RISPETTARE (nomi e tipi esatti):",
+    "{",
+    "  \"title\": \"Forza trazioni e piegamenti\",",
+    "  \"group\": \"Braccia\",",
+    "  \"estimatedMinutes\": 40,",
+    "  \"phases\": [",
+    "    {",
+    "      \"name\": \"Riscaldamento\",",
+    "      \"restAfter\": 60,",
+    "      \"exercises\": [",
+    "        { \"name\": \"Cerchi con le braccia\", \"sets\": 2, \"reps\": \"15 rip.\", \"restSeconds\": 30, \"restAfter\": 0, \"note\": \"\", \"pattern\": \"push\" }",
+    "      ]",
+    "    },",
+    "    {",
+    "      \"name\": \"Forza\",",
+    "      \"restAfter\": 0,",
+    "      \"exercises\": [",
+    "        { \"name\": \"Trazioni presa prona\", \"sets\": 4, \"reps\": \"6-8 rip.\", \"restSeconds\": 120, \"restAfter\": 90, \"note\": \"Scendi in modo controllato\", \"pattern\": \"pull\" },",
+    "        { \"type\": \"circuit\", \"name\": \"Circuito core\", \"rounds\": 3, \"restBetweenExercises\": 15, \"restBetweenRounds\": 60, \"restAfter\": 0, \"note\": \"\", \"steps\": [ { \"name\": \"Plank\", \"reps\": \"30s\" }, { \"name\": \"Mountain climber\", \"reps\": \"20 rip.\" } ] }",
+    "      ]",
+    "    }",
+    "  ]",
+    "}",
+    "",
+    "Scrivi la scheda in italiano e restituisci solo il JSON."
+  ].join("\n");
+}
+
+function aiCleanText(v, max) {
+  if (v === undefined || v === null) return "";
+  const s = String(v).replace(/\s+/g, " ").trim();
+  return max ? s.slice(0, max) : s;
+}
+function aiToInt(v, def, min, max) {
+  const raw = String(v === undefined || v === null ? "" : v).replace(",", ".");
+  let n = typeof v === "number" ? v : parseFloat(raw);
+  if (!isFinite(n)) {
+    const m = raw.match(/-?\d+(?:\.\d+)?/);
+    n = m ? parseFloat(m[0]) : def;
+  }
+  if (!isFinite(n)) n = def;
+  n = Math.round(n);
+  if (n < min) n = min;
+  if (n > max) n = max;
+  return n;
+}
+function normalizeAiExercise(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const isCircuit = raw.type === "circuit" || Array.isArray(raw.steps);
+  if (isCircuit) {
+    const steps = [];
+    (Array.isArray(raw.steps) ? raw.steps : []).forEach(st => {
+      if (st && typeof st === "object" && !Array.isArray(st)) {
+        const name = aiCleanText(st.name, 120);
+        if (name) steps.push({ id: uid("cstep"), name, reps: aiCleanText(st.reps, 60) || "10 rip." });
+      } else if (typeof st === "string" && st.trim()) {
+        steps.push({ id: uid("cstep"), name: aiCleanText(st, 120), reps: "10 rip." });
+      }
+    });
+    if (!steps.length) return null;
+    return {
+      id: uid("circuit"), type: "circuit",
+      name: aiCleanText(raw.name, 120) || "Circuito",
+      rounds: aiToInt(raw.rounds, 3, 1, 99),
+      restAfter: aiToInt(raw.restAfter, 0, 0, 3600),
+      restBetweenExercises: aiToInt(raw.restBetweenExercises, 15, 0, 3600),
+      restBetweenRounds: aiToInt(raw.restBetweenRounds, 60, 0, 3600),
+      note: aiCleanText(raw.note, 400),
+      steps
+    };
+  }
+  const name = aiCleanText(raw.name, 120);
+  if (!name) return null;
+  const ex = {
+    id: uid("ex"),
+    name,
+    sets: aiToInt(raw.sets, 3, 1, 99),
+    reps: aiCleanText(raw.reps, 60) || "8-10 rip.",
+    restSeconds: aiToInt(raw.restSeconds, 60, 0, 3600),
+    restAfter: aiToInt(raw.restAfter, 0, 0, 3600),
+    note: aiCleanText(raw.note, 400),
+    repScheme: null,
+    pattern: ""
+  };
+  const pattern = aiCleanText(raw.pattern, 20).toLowerCase();
+  if (PATTERN_OPTIONS.some(([k]) => k === pattern)) ex.pattern = pattern;
+  const prog = normalizeProgression(raw.progression);
+  if (prog) {
+    // Same default criterion the plan editor uses, when the AI gives only the variants.
+    if (!raw.progression.criterion || typeof raw.progression.criterion !== "object") {
+      const range = parseRepRange(ex.reps);
+      prog.criterion = { sets: ex.sets, value: range ? range.max : (parseSingleTargetNumber(ex.reps) || null), maxRir: null };
+    }
+    ex.progression = prog;
+  }
+  if (Array.isArray(raw.repScheme)) {
+    const seq = raw.repScheme.map(n => parseInt(n, 10)).filter(n => !isNaN(n) && n > 0 && n <= 999).slice(0, 30);
+    if (seq.length) { ex.repScheme = seq; ex.sets = seq.length; }
+  }
+  return ex;
+}
+function normalizeAiPlan(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: "Il testo non è un oggetto JSON." };
+  let src = raw;
+  if (!Array.isArray(src.phases)) {
+    const nested = ["plan", "scheda", "workout", "schedule"].map(k => src[k]).find(v => v && typeof v === "object" && Array.isArray(v.phases));
+    if (nested) src = nested;
+  }
+  if (!Array.isArray(src.phases)) return { error: "Manca l'elenco \"phases\" delle fasi." };
+  const phases = [];
+  src.phases.forEach(rawPhase => {
+    if (!rawPhase || typeof rawPhase !== "object" || Array.isArray(rawPhase)) return;
+    const rawExs = Array.isArray(rawPhase.exercises) ? rawPhase.exercises : [];
+    const exercises = [];
+    rawExs.forEach(rawEx => {
+      const ex = normalizeAiExercise(rawEx);
+      if (ex) exercises.push(ex);
+    });
+    if (!exercises.length) return;
+    phases.push({
+      name: aiCleanText(rawPhase.name, 80) || "Fase " + (phases.length + 1),
+      restAfter: aiToInt(rawPhase.restAfter, 0, 0, 3600),
+      exercises
+    });
+  });
+  if (!phases.length) return { error: "Nessuna fase con esercizi validi nel JSON." };
+  const rawGroup = aiCleanText(src.group, 40);
+  const canonicalGroups = getAiKnownGroups().concat(PLAN_GROUP_PRESETS);
+  const lower = rawGroup.toLowerCase();
+  const matched = canonicalGroups.find(g => g.toLowerCase() === lower);
+  return {
+    plan: {
+      id: uid("plan"),
+      title: aiCleanText(src.title, 120) || "Scheda dall'IA",
+      group: matched || rawGroup || "Generale",
+      estimatedMinutes: aiToInt(src.estimatedMinutes, 0, 0, 600),
+      archived: false,
+      phases
+    }
+  };
+}
+function parseAiPlanResponse(raw) {
+  let text = String(raw === undefined || raw === null ? "" : raw).trim();
+  if (!text) return { empty: true };
+  text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim();
+  if (text[0] !== "{") {
+    const start = text.indexOf("{");
+    const end = text.lastIndexOf("}");
+    if (start >= 0 && end > start) text = text.slice(start, end + 1);
+  }
+  let data;
+  try { data = JSON.parse(text); }
+  catch (e) { return { error: "JSON non valido: incolla la risposta completa dell'IA, senza altro testo." }; }
+  return normalizeAiPlan(data);
+}
+function setAiJsonStatus(text, tone) {
+  const status = $("#aiJsonStatus");
+  if (!status) return;
+  status.textContent = text;
+  status.classList.toggle("ok", tone === "ok");
+  status.classList.toggle("err", tone === "err");
+}
+let aiPlanCreatedAt = 0;
+function createPlanFromAiJson() {
+  const area = $("#aiWorkoutJson");
+  if (!area) return;
+  const res = parseAiPlanResponse(area.value);
+  if (res.empty) {
+    // Keep the success message visible if an extra empty input event follows the automatic clear.
+    if (Date.now() - aiPlanCreatedAt < 800) return;
+    setAiJsonStatus("La scheda viene creata in automatico e inserita nel gruppo indicato dall'IA.", "");
+    return;
+  }
+  if (res.error) { setAiJsonStatus(res.error, "err"); return; }
+  const plan = res.plan;
+  ensureGroupInOrder(plan.group);
+  state.plans.push(plan);
+  savePlans();
+  area.value = "";
+  try { localStorage.removeItem(K_AI_DRAFT_JSON); } catch (e) {}
+  renderSettingsPlans();
+  renderDrawer();
+  const totalEx = plan.phases.reduce((s, ph) => s + ph.exercises.length, 0);
+  aiPlanCreatedAt = Date.now();
+  setAiJsonStatus(`Scheda «${plan.title}» creata nel gruppo «${plan.group}»: ${plan.phases.length} fasi, ${totalEx} esercizi.`, "ok");
+  toast("Scheda creata: " + plan.title + ".");
+}
+
+async function copyPlainText(text) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch (e) {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed"; ta.style.top = "0"; ta.style.left = "-9999px"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.focus(); ta.select();
+    try { ta.setSelectionRange(0, text.length); } catch (e) {}
+    const ok = document.execCommand("copy");
+    document.body.removeChild(ta);
+    return !!ok;
+  } catch (e) { return false; }
+}
+function showAiCopyFallback(prompt) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Copia il testo per l'IA"));
+  content.appendChild(el("div", "gen-hint", "Il browser non ha permesso la copia automatica. Tieni premuto nel riquadro, scegli «Seleziona tutto» e poi «Copia»."));
+  const area = el("textarea", "ai-fallback-text");
+  area.readOnly = true;
+  area.value = prompt;
+  content.appendChild(area);
+  const actions = el("div", "sheet-actions");
+  const selBtn = el("button", "btn-secondary", "Seleziona tutto");
+  selBtn.type = "button";
+  selBtn.addEventListener("click", () => { area.focus(); area.select(); try { area.setSelectionRange(0, area.value.length); } catch (e) {} });
+  const closeBtn = el("button", "btn-primary", "Chiudi");
+  closeBtn.type = "button";
+  closeBtn.addEventListener("click", closeSheet);
+  actions.appendChild(selBtn); actions.appendChild(closeBtn); content.appendChild(actions);
+  openSheet();
+  setTimeout(() => { try { area.focus(); area.select(); } catch (e) {} }, 60);
+}
+async function copyAiPrompt() {
+  const area = $("#aiWorkoutText");
+  const text = area ? area.value.trim() : "";
+  if (!text) { toast("Scrivi prima il tuo allenamento."); if (area) area.focus(); return; }
+  const prompt = buildAiPlanPrompt(text);
+  const ok = await copyPlainText(prompt);
+  if (ok) {
+    toast("Testo copiato. Incollalo in una chat con l'IA.", 3000);
+    setAiJsonStatus("Ora incolla qui sotto la risposta dell'IA.", "");
+  } else {
+    showAiCopyFallback(prompt);
+  }
+}
+function syncAiBuilderUI() {
+  const toggle = $("#aiBuilderToggle"), panel = $("#aiBuilderPanel");
+  if (!toggle || !panel) return;
+  let open = false;
+  try { open = localStorage.getItem(K_AI_PANEL_OPEN) === "1"; } catch (e) {}
+  panel.classList.toggle("hidden", !open);
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+function wireAiBuilder() {
+  const toggle = $("#aiBuilderToggle"), textArea = $("#aiWorkoutText"), jsonArea = $("#aiWorkoutJson"), copyBtn = $("#aiCopyBtn");
+  if (!toggle || !textArea || !jsonArea || !copyBtn) return;
+  try { textArea.value = localStorage.getItem(K_AI_DRAFT_TEXT) || ""; } catch (e) {}
+  try { jsonArea.value = localStorage.getItem(K_AI_DRAFT_JSON) || ""; } catch (e) {}
+  textArea.addEventListener("input", () => { try { localStorage.setItem(K_AI_DRAFT_TEXT, textArea.value); } catch (e) {} });
+  jsonArea.addEventListener("input", () => {
+    try { if (jsonArea.value) localStorage.setItem(K_AI_DRAFT_JSON, jsonArea.value); else localStorage.removeItem(K_AI_DRAFT_JSON); } catch (e) {}
+    createPlanFromAiJson();
+  });
+  toggle.addEventListener("click", () => {
+    const open = toggle.getAttribute("aria-expanded") !== "true";
+    try { localStorage.setItem(K_AI_PANEL_OPEN, open ? "1" : "0"); } catch (e) {}
+    syncAiBuilderUI();
+  });
+  copyBtn.addEventListener("click", copyAiPrompt);
+  syncAiBuilderUI();
 }
 
 /* =========================================================
@@ -5187,6 +5770,7 @@ function init() {
   applyTheme(getTheme());
   loadState();
   wireGlobal();
+  wireAiBuilder();
   wireTimer();
   wireAutoBackup();
   registerServiceWorker();

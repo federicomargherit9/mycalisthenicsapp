@@ -42,6 +42,8 @@
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 20h14"/></symbol>
   <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4"/><path d="M4 4.5v5h5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="12" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
 </svg>
 
 <div id="app">
@@ -292,6 +294,34 @@
             <div class="r-sub">vibra a fine recupero e nei passaggi dei preset, se il telefono la supporta</div>
           </div>
           <button class="toggle-switch" id="restVibrationToggle" role="switch" aria-checked="true" aria-label="Vibrazione"><span class="knob"></span></button>
+        </div>
+      </div>
+
+      <div class="settings-section ai-builder-section">
+        <button type="button" class="settings-acc-head" id="aiBuilderToggle" aria-expanded="false" aria-controls="aiBuilderPanel">
+          <span class="settings-acc-title">Scrivi l'allenamento</span>
+          <svg class="ico settings-acc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="ai-builder-panel hidden" id="aiBuilderPanel">
+          <div class="ai-card">
+            <div class="ai-step">
+              <div class="ai-step-head"><span class="ai-step-num">1</span><span>Descrivi l'allenamento</span></div>
+              <div class="field">
+                <label for="aiWorkoutText">Scrivi a parole l'allenamento che vuoi</label>
+                <textarea id="aiWorkoutText" class="ai-textarea" rows="5" placeholder="Es. Vorrei una scheda per trazioni e piegamenti: 10 minuti di riscaldamento, poi 5 serie di trazioni da 6-8 ripetizioni, poi 4 serie di piegamenti, alla fine core e stretching. Ho circa 40 minuti."></textarea>
+              </div>
+              <button type="button" class="btn-primary ai-copy-btn" id="aiCopyBtn"><svg class="ico" aria-hidden="true"><use href="#i-copy"/></svg><span>Copia il testo per l'IA</span></button>
+              <div class="gen-hint ai-hint">Il testo copiato contiene la tua descrizione e le istruzioni per l'IA. Incollalo in una chat con l'IA che usi di solito: risponderà con un testo JSON.</div>
+            </div>
+            <div class="ai-step">
+              <div class="ai-step-head"><span class="ai-step-num">2</span><span>Incolla la risposta dell'IA</span></div>
+              <div class="field">
+                <label for="aiWorkoutJson">Incolla qui il testo JSON scritto dall'IA</label>
+                <textarea id="aiWorkoutJson" class="ai-textarea ai-json-area" rows="4" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="Incolla qui il JSON dell'IA: la scheda viene creata da sola."></textarea>
+              </div>
+              <div class="gen-hint ai-json-status" id="aiJsonStatus" role="status" aria-live="polite">La scheda viene creata in automatico e inserita nel gruppo indicato dall'IA.</div>
+            </div>
+          </div>
         </div>
       </div>
 
