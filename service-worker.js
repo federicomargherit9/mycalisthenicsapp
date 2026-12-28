@@ -1,4 +1,4 @@
-const CACHE_NAME = "mca-cache-v9";
+const CACHE_NAME = "mca-cache-v14";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -6,7 +6,17 @@ const APP_SHELL = [
   "./js/app.js",
   "./manifest.json",
   "./icons/icon-192.png",
-  "./icons/icon-512.png"
+  "./icons/icon-512-maskable.png",
+  "./fonts/barlow-400.woff2",
+  "./fonts/barlow-500.woff2",
+  "./fonts/barlow-600.woff2",
+  "./fonts/barlow-700.woff2",
+  "./fonts/barlow-condensed-600.woff2",
+  "./fonts/barlow-condensed-700.woff2",
+  "./fonts/barlow-condensed-800.woff2",
+  "./fonts/barlow-semi-condensed-500.woff2",
+  "./fonts/barlow-semi-condensed-600.woff2",
+  "./fonts/barlow-semi-condensed-700.woff2"
 ];
 
 self.addEventListener("install", (event) => {
@@ -46,16 +56,37 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// Tapping the "rest finished" notification focuses the app if it's already
-// open in a tab, or opens a new one otherwise.
+// Notification click.
+// - Rest-finished notification: focuses the app or opens it.
+// - Workout reminder: sends the chosen action to the open app (Apri,
+//   Segna fatto, Rinvia...), or opens the app with the action in the URL
+//   when no tab is open. The page handles the action (localStorage lives
+//   there, not in the service worker).
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clientList) => {
+  const data = event.notification.data || {};
+  const action = event.action || "open";
+  event.waitUntil((async () => {
+    const clientList = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    if (data.reminder) {
       for (const client of clientList) {
-        if ("focus" in client) return client.focus();
+        if ("focus" in client) {
+          client.postMessage({ type: "mca-reminder-action", action, data });
+          return client.focus();
+        }
       }
-      if (self.clients.openWindow) return self.clients.openWindow("./index.html");
-    })
-  );
+      if (self.clients.openWindow) {
+        const params = new URLSearchParams();
+        params.set("rem_action", action);
+        if (data.entryId) params.set("rem_entry", data.entryId);
+        if (data.kind) params.set("rem_kind", data.kind);
+        return self.clients.openWindow("./index.html?" + params.toString() + "#/workout");
+      }
+      return;
+    }
+    for (const client of clientList) {
+      if ("focus" in client) return client.focus();
+    }
+    if (self.clients.openWindow) return self.clients.openWindow("./index.html");
+  })());
 });

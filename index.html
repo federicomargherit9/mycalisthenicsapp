@@ -12,12 +12,14 @@
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <script>
-  // Set the theme before first paint so the light/red theme never flashes dark.
-  try { var t = localStorage.getItem("mca_theme"); if (t === "light" || t === "red") document.documentElement.dataset.theme = t; } catch (e) {}
+  // Set the theme before first paint so the right theme never flashes dark.
+  // "auto" follows the phone's light/dark setting.
+  try {
+    var t = localStorage.getItem("mca_theme");
+    if (t === "auto") t = (window.matchMedia && window.matchMedia("(prefers-color-scheme: light)").matches) ? "light" : "dark";
+    if (t === "light" || t === "red") document.documentElement.dataset.theme = t;
+  } catch (e) {}
 </script>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700;800&family=Barlow+Semi+Condensed:wght@500;600;700&family=Barlow:wght@400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
@@ -44,6 +46,8 @@
   <symbol id="i-restore" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.3-5.4"/><path d="M4 4.5v5h5"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="12" rx="2"/><path d="M15.5 8.5V6a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></symbol>
   <symbol id="i-chevron" viewBox="0 0 24 24"><path d="M6 9.5l6 6 6-6"/></symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 0 0 16z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
 </svg>
 
 <div id="app">
@@ -118,6 +122,17 @@
         <span><span class="dot dot-custom"></span>Personalizzato</span>
         <span><span class="dot dot-goal"></span>Scadenza obiettivo</span>
         <span><span class="dot dot-done"></span>Obiettivo raggiunto</span>
+      </div>
+      <div class="settings-section cal-week-section">
+        <button type="button" class="settings-acc-head" id="calWeeklyToggle" data-acc-key="weekly" aria-expanded="false" aria-controls="calWeeklyPanel">
+          <span class="settings-acc-title">Settimana tipo</span>
+          <span class="ws-summary" id="calWeeklySummary"></span>
+          <svg class="ico settings-acc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="settings-acc-panel hidden" id="calWeeklyPanel">
+          <div id="calWeeklySchedule"></div>
+          <div class="gen-hint" id="calWeeklyHint"></div>
+        </div>
       </div>
       <div class="settings-section cal-dup-section">
         <h2>Duplica settimana</h2>
@@ -245,24 +260,57 @@
       <div class="settings-header"><h1>Impostazioni</h1></div>
 
       <div class="settings-section">
+        <h2>Nickname</h2>
+        <div class="field">
+          <label for="nicknameInput">Come vuoi essere chiamato</label>
+          <input type="text" id="nicknameInput" maxlength="24" placeholder="Es. Fede" autocomplete="nickname" autocapitalize="words" spellcheck="false">
+        </div>
+        <div class="gen-hint">Facoltativo. Nei promemoria predefiniti la notifica ti saluta con il nome ("Ciao Fede! Oggi: ..."); nei testi personalizzati puoi usare <code>{nickname}</code>. Se lo cancelli, i promemoria tornano senza nome.</div>
+      </div>
+
+      <div class="settings-section">
         <h2>Aspetto</h2>
-        <div class="theme-picker" role="radiogroup" aria-label="Tema dell'app">
-          <button type="button" class="theme-option" id="themeDarkBtn" role="radio" aria-checked="true" data-theme-option="dark">
-            <span class="theme-swatch theme-swatch-dark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            <span class="theme-option-text"><strong>Scuro</strong><small>Blu notte e blu elettrico</small></span>
-            <svg class="ico"><use href="#i-moon"/></svg>
+        <div class="toggle-row theme-mode-row">
+          <div class="r-info">
+            <div class="r-title">Modalità scura</div>
+            <div class="r-sub" id="themeModeSub">interruttore spento: modalità chiara</div>
+          </div>
+          <button class="toggle-switch" id="themeModeToggle" role="switch" aria-checked="true" aria-label="Modalità scura"><span class="knob"></span></button>
+        </div>
+        <div class="theme-color-head">Colore dell'app</div>
+        <div class="theme-picker" id="themePicker" role="radiogroup" aria-label="Colore dell'app">
+          <button type="button" class="theme-option" id="themeColorBlu" role="radio" aria-checked="true" data-theme-color="blu">
+            <span class="theme-swatch" data-swatch="blu" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Blu</strong><small>Blu notte, blu elettrico e giallo</small></span>
+            <svg class="ico"><use href="#i-check"/></svg>
           </button>
-          <button type="button" class="theme-option" id="themeLightBtn" role="radio" aria-checked="false" data-theme-option="light">
-            <span class="theme-swatch theme-swatch-light" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            <span class="theme-option-text"><strong>Chiaro</strong><small>Bianco opaco, blu e giallo</small></span>
-            <svg class="ico"><use href="#i-sun"/></svg>
+          <button type="button" class="theme-option" id="themeColorBosco" role="radio" aria-checked="false" data-theme-color="bosco">
+            <span class="theme-swatch" data-swatch="bosco" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Verde bosco</strong><small>Bianco opaco, verde bosco, verde chiaro, verde menta</small></span>
+            <svg class="ico"><use href="#i-check"/></svg>
           </button>
-          <button type="button" class="theme-option" id="themeRedBtn" role="radio" aria-checked="false" data-theme-option="red">
-            <span class="theme-swatch theme-swatch-red" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-            <span class="theme-option-text"><strong>Rosso</strong><small>Nero caldo e rosso</small></span>
-            <svg class="ico"><use href="#i-flame"/></svg>
+          <button type="button" class="theme-option" id="themeColorGiallo" role="radio" aria-checked="false" data-theme-color="giallo">
+            <span class="theme-swatch" data-swatch="giallo" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Giallo</strong><small>Bianco, giallo scuro, giallo canarino, arancione</small></span>
+            <svg class="ico"><use href="#i-check"/></svg>
+          </button>
+          <button type="button" class="theme-option" id="themeColorViola" role="radio" aria-checked="false" data-theme-color="viola">
+            <span class="theme-swatch" data-swatch="viola" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Viola</strong><small>Nero, viola scuro, lilla</small></span>
+            <svg class="ico"><use href="#i-check"/></svg>
+          </button>
+          <button type="button" class="theme-option" id="themeColorRosa" role="radio" aria-checked="false" data-theme-color="rosa">
+            <span class="theme-swatch" data-swatch="rosa" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Rosa</strong><small>Bianco, rosa pastello, rosa pesca, arancione pastello</small></span>
+            <svg class="ico"><use href="#i-check"/></svg>
+          </button>
+          <button type="button" class="theme-option" id="themeColorRosso" role="radio" aria-checked="false" data-theme-color="rosso">
+            <span class="theme-swatch" data-swatch="rosso" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            <span class="theme-option-text"><strong>Rosso</strong><small>Nero caldo, rosso e crema</small></span>
+            <svg class="ico"><use href="#i-check"/></svg>
           </button>
         </div>
+        <div class="gen-hint">I colori si adeguano da soli alla modalità chiara o scura.</div>
       </div>
 
       <div class="settings-section">
@@ -297,6 +345,122 @@
         </div>
       </div>
 
+      <!-- Promemoria allenamento.
+           ARCHITECTURE (declared on purpose): local best-effort + .ics export.
+           No server, no account, no push. Reminders fire only while the app is
+           open or kept alive in background by the browser; when the app is
+           closed nothing fires, and the next open shows missed reminders once
+           as an in-app notice. The .ics export gives the phone calendar the
+           alarms so the phone notifies even with this app closed. -->
+      <div class="settings-section">
+        <button type="button" class="settings-acc-head" id="remindersToggle" data-acc-key="reminders" aria-expanded="false" aria-controls="remindersPanel">
+          <span class="settings-acc-title">Promemoria allenamento</span>
+          <span class="rem-acc-status" id="remAccStatus">Spenti</span>
+          <svg class="ico settings-acc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="settings-acc-panel hidden" id="remindersPanel">
+          <div class="rem-note" id="remArchNote">
+            <strong>Come funzionano</strong>
+            <p>Solo locale, senza server e senza account. I promemoria partono quando l'app è aperta o in background. Con l'app chiusa il telefono può non inviarli: alla riapertura ne vedi un avviso una sola volta. Per un avviso sicuro anche ad app chiusa esporta gli allenamenti nel calendario del telefono (.ics).</p>
+          </div>
+
+          <div class="card-row rem-perm-card">
+            <div class="r-info">
+              <div class="r-title">Notifiche del browser</div>
+              <div class="r-sub" id="remPermText">Stato del permesso.</div>
+            </div>
+            <span class="rem-pill" id="remPermPill">Non richiesto</span>
+            <button type="button" class="btn-secondary btn-compact hidden" id="remPermBtn">Consenti</button>
+          </div>
+          <div class="gen-hint rem-platform-hint hidden" id="remPlatformHint"></div>
+          <div class="rem-denied hidden" id="remDeniedHint"></div>
+
+          <div class="toggle-row rem-master-row">
+            <div class="r-info">
+              <div class="r-title">Promemoria allenamento</div>
+              <div class="r-sub">interruttore generale: si accende solo con il permesso alle notifiche</div>
+            </div>
+            <button class="toggle-switch" id="remEnabledToggle" role="switch" aria-checked="false" aria-label="Promemoria allenamento"><span class="knob"></span></button>
+          </div>
+
+          <div class="rem-block">
+            <div class="subblock-header"><span>PROMEMORIE PREDEFINITI</span></div>
+            <div class="rem-default-row">
+              <div class="r-info">
+                <div class="r-title">Giorno prima</div>
+                <div class="r-sub">"Domani: {scheda}" · prepara borsa e magnesite</div>
+              </div>
+              <input type="time" id="remDayBeforeTime" class="rem-time" aria-label="Ora del promemoria giorno prima">
+              <button class="toggle-switch" id="remDayBeforeToggle" role="switch" aria-checked="true" aria-label="Promemoria giorno prima"><span class="knob"></span></button>
+            </div>
+            <div class="rem-default-row">
+              <div class="r-info">
+                <div class="r-title">Mattina del giorno stesso</div>
+                <div class="r-sub">"Oggi: {scheda}" · esercizi in programma</div>
+              </div>
+              <input type="time" id="remMorningTime" class="rem-time" aria-label="Ora del promemoria del mattino">
+              <button class="toggle-switch" id="remMorningToggle" role="switch" aria-checked="true" aria-label="Promemoria del mattino"><span class="knob"></span></button>
+            </div>
+          </div>
+
+          <div class="rem-block">
+            <div class="subblock-header"><span>PROMEMORIE PERSONALIZZATI</span></div>
+            <div id="remCustomList" class="rem-custom-list"></div>
+            <button type="button" class="btn-add" id="btnAddCustomReminder">+ Aggiungi promemoria personalizzato</button>
+          </div>
+
+          <div class="rem-block">
+            <div class="subblock-header"><span>ORE DI SILENZIO</span></div>
+            <div class="toggle-row">
+              <div class="r-info">
+                <div class="r-title">Ore di silenzio</div>
+                <div class="r-sub">nessun promemoria in questa fascia, di solito di notte</div>
+              </div>
+              <button class="toggle-switch" id="remQuietToggle" role="switch" aria-checked="true" aria-label="Ore di silenzio"><span class="knob"></span></button>
+            </div>
+            <div class="field-row">
+              <div class="field"><label for="remQuietStart">Inizio</label><input type="time" id="remQuietStart"></div>
+              <div class="field"><label for="remQuietEnd">Fine</label><input type="time" id="remQuietEnd"></div>
+            </div>
+            <div class="field">
+              <label for="remQuietMode">Se un promemoria cade nelle ore di silenzio</label>
+              <select id="remQuietMode">
+                <option value="advance">Anticipa all'inizio delle ore di silenzio</option>
+                <option value="delay">Posticipa alla fine delle ore di silenzio</option>
+                <option value="skip">Salta il promemoria</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="rem-block">
+            <div class="subblock-header"><span>RECUPERO</span></div>
+            <div class="rem-default-row">
+              <div class="r-info">
+                <div class="r-title">Promemoria di recupero</div>
+                <div class="r-sub">una volta al giorno, se l'allenamento di oggi non è segnato come fatto</div>
+              </div>
+              <input type="time" id="remRecoveryTime" class="rem-time" aria-label="Ora del promemoria di recupero">
+              <button class="toggle-switch" id="remRecoveryToggle" role="switch" aria-checked="false" aria-label="Promemoria di recupero"><span class="knob"></span></button>
+            </div>
+          </div>
+
+          <div class="rem-block">
+            <div class="subblock-header"><span>PROVA E DIAGNOSI</span></div>
+            <div class="rem-actions-row">
+              <button type="button" class="btn-secondary btn-compact" id="btnRemTest">Invia notifica di prova</button>
+              <button type="button" class="btn-secondary btn-compact" id="btnRemExportIcs">Esporta .ics</button>
+            </div>
+            <div class="gen-hint" id="remTestHint">La prova manda una notifica subito e una dopo 10 secondi. Se chiudi l'app o il telefono la sospende, la seconda può non arrivare: su iOS e su molti Android la consegna ad app chiusa non è garantita. Per un avviso sicuro usa l'export .ics nel calendario del telefono.</div>
+            <div class="rem-log-head">
+              <span>Registro</span>
+              <button type="button" class="rem-link-btn" id="btnRemClearLog">Svuota</button>
+            </div>
+            <div id="remLogList" class="rem-log-list"></div>
+            <div class="gen-hint rem-ics-hint">L'export .ics contiene gli allenamenti programmati delle prossime 8 settimane con gli allarmi dei promemoria attivi. Importalo in Google Calendar o nel Calendario del telefono: da lì gli avvisi arrivano anche con l'app chiusa, senza server.</div>
+          </div>
+        </div>
+      </div>
+
       <div class="settings-section ai-builder-section">
         <button type="button" class="settings-acc-head" id="aiBuilderToggle" aria-expanded="false" aria-controls="aiBuilderPanel">
           <span class="settings-acc-title">Scrivi l'allenamento</span>
@@ -326,7 +490,11 @@
       </div>
 
       <div class="settings-section">
-        <h2>Dati</h2>
+        <button type="button" class="settings-acc-head" id="settingsDataToggle" data-acc-key="data" aria-expanded="false" aria-controls="settingsDataPanel">
+          <span class="settings-acc-title">Dati</span>
+          <svg class="ico settings-acc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="settings-acc-panel hidden" id="settingsDataPanel">
         <div class="card-row">
           <div class="r-info">
             <div class="r-title">Esporta backup</div>
@@ -376,17 +544,28 @@
           </div>
           <button class="icon-mini" id="btnResetPlans" title="Ripristina schede di esempio" aria-label="Ripristina schede di esempio"><svg class="ico"><use href="#i-restore"/></svg></button>
         </div>
+        </div>
       </div>
 
       <div class="settings-section">
-        <h2>Schede di allenamento</h2>
-        <div id="settingsPlansList"></div>
-        <button class="btn-add" id="btnAddPlanSettings">+ Aggiungi scheda</button>
+        <button type="button" class="settings-acc-head" id="settingsPlansToggle" data-acc-key="plans" aria-expanded="false" aria-controls="settingsPlansPanel">
+          <span class="settings-acc-title">Schede di allenamento</span>
+          <svg class="ico settings-acc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="settings-acc-panel hidden" id="settingsPlansPanel">
+          <div id="settingsPlansList"></div>
+          <button class="btn-add" id="btnAddPlanSettings">+ Aggiungi scheda</button>
+        </div>
       </div>
 
       <div class="settings-section">
-        <h2>Archivio</h2>
-        <div id="settingsArchiveList"></div>
+        <button type="button" class="settings-acc-head" id="settingsArchiveToggle" data-acc-key="archive" aria-expanded="false" aria-controls="settingsArchivePanel">
+          <span class="settings-acc-title">Archivio</span>
+          <svg class="ico settings-acc-chev" aria-hidden="true"><use href="#i-chevron"/></svg>
+        </button>
+        <div class="settings-acc-panel hidden" id="settingsArchivePanel">
+          <div id="settingsArchiveList"></div>
+        </div>
       </div>
     </main>
   </div>

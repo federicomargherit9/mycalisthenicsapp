@@ -14,6 +14,7 @@ const K_TECH_NOTES = "mca_tech_notes_v1";
 const K_MAX_LIFTS = "mca_max_lifts_v1";
 const K_MAX_LIFT_ORDER = "mca_max_lift_order_v1";
 const K_PLAN_GROUP_ORDER = "mca_plan_group_order_v1";
+const K_WEEKLY_SCHEDULE = "mca_weekly_schedule_v1";
 const K_EXERCISE_HISTORY = "mca_exercise_history_v1";
 const K_SESSIONS = "mca_sessions_v1";
 const K_SESSION_START_PREFIX = "mca_session_started_";
@@ -30,6 +31,9 @@ const K_AUTO_BACKUP_SNOOZE = "mca_auto_backup_snooze";
 const K_AI_DRAFT_TEXT = "mca_ai_builder_text";
 const K_AI_DRAFT_JSON = "mca_ai_builder_json";
 const K_AI_PANEL_OPEN = "mca_ai_builder_open";
+const K_SETTINGS_ACC = "mca_settings_acc_v1";
+const K_REM_SETTINGS = "mca_reminder_settings_v1";
+const K_REM_STATE = "mca_reminder_state_v1";
 
 /* =========================================================
    MOTIVATIONAL QUOTES
@@ -112,6 +116,7 @@ function seedPlans() {
 const state = {
   plans: [], goals: [], calendar: {}, journal: [], techNotes: [], maxLifts: [], maxLiftOrder: [],
   planGroupOrder: [], exerciseHistory: {}, sessions: [],
+  weeklySchedule: { days: {}, skip: {} },
   currentPlanId: null, progress: {},
   currentView: "workout",
   celebratedSession: false,
@@ -158,6 +163,8 @@ function loadState() {
   state.plans.forEach(p => { if (!groups.includes(p.group)) groups.push(p.group); });
   state.planGroupOrder = JSON.parse(localStorage.getItem(K_PLAN_GROUP_ORDER) || "null") || groups.slice();
   groups.forEach(g => { if (!state.planGroupOrder.includes(g)) state.planGroupOrder.push(g); });
+  state.weeklySchedule = sanitizeWeeklySchedule(JSON.parse(localStorage.getItem(K_WEEKLY_SCHEDULE) || "null"));
+  saveWeeklySchedule();
 
   savePlans(); saveCalendar(); savePlanGroupOrder();
   state.currentPlanId = localStorage.getItem(K_LAST_PLAN) || (state.plans[0] && state.plans[0].id) || null;
@@ -169,8 +176,9 @@ function loadState() {
   loadProgressForCurrentPlan();
 }
 function savePlans() { localStorage.setItem(K_PLANS, JSON.stringify(state.plans)); }
+function saveWeeklySchedule() { localStorage.setItem(K_WEEKLY_SCHEDULE, JSON.stringify(sanitizeWeeklySchedule(state.weeklySchedule))); }
 function saveGoals() { localStorage.setItem(K_GOALS, JSON.stringify(state.goals)); }
-function saveCalendar() { localStorage.setItem(K_CALENDAR, JSON.stringify(state.calendar)); }
+function saveCalendar() { localStorage.setItem(K_CALENDAR, JSON.stringify(state.calendar)); onCalendarChangedForReminders(); }
 function saveJournal() { localStorage.setItem(K_JOURNAL, JSON.stringify(state.journal)); }
 function saveTechNotes() { localStorage.setItem(K_TECH_NOTES, JSON.stringify(state.techNotes)); }
 function saveExerciseHistory() { localStorage.setItem(K_EXERCISE_HISTORY, JSON.stringify(state.exerciseHistory)); }
@@ -292,6 +300,7 @@ function redoLastAction() {
 function loadProgressForCurrentPlan() {
   state.celebratedSession = false;
   progressionPrompted.clear();
+  prPromptDeclined.clear();
   if (!state.currentPlanId) { state.progress = {}; undoStack = []; redoStack = []; releaseWakeLock(); return; }
   loadUndoStacks();
   const parsed = JSON.parse(localStorage.getItem(K_PROGRESS_PREFIX + state.currentPlanId) || "{}");
@@ -343,35 +352,95 @@ function todayIso() {
 }
 
 /* =========================================================
-   THEME — dark blue (default), light and red
+   THEME — light/dark mode switch + colour palettes
    Colors live in CSS variables; charts read them at render time.
+   Saved in mca_theme as JSON: {"mode":"dark"|"light","color":"blu"|"rosso"|"bosco"|"giallo"|"viola"|"rosa"}.
+   Old single values (dark, light, auto, red) are migrated on read.
+   Each colour has a dark and a light variant picked by the mode switch;
+   the blocks below only change the palette, never the mode.
    ========================================================= */
-const THEME_META_COLORS = { dark: "#080F1C", light: "#EFF1F4", red: "#14130F" };
-function normalizeTheme(theme) { return theme === "light" || theme === "red" ? theme : "dark"; }
-function getTheme() { return normalizeTheme(localStorage.getItem(K_THEME)); }
-function applyTheme(theme) {
-  const t = normalizeTheme(theme);
-  if (t === "dark") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = t;
+const THEME_COLORS = ["blu", "rosso", "bosco", "giallo", "viola", "rosa"];
+const THEME_META_COLORS = {
+  blu: "#080F1C", light: "#EFF1F4", rosso: "#14130F", "rosso-light": "#F7F3EC",
+  bosco: "#07130E", "bosco-light": "#F2F4EF", giallo: "#15130A", "giallo-light": "#F7F6F0",
+  viola: "#0B0812", "viola-light": "#F3F0F8", rosa: "#1A1013", "rosa-light": "#FAF4F2"
+};
+const THEME_LIGHT_MQ = window.matchMedia ? window.matchMedia("(prefers-color-scheme: light)") : null;
+function themeAttrFor(mode, color) {
+  if (color === "blu") return mode === "light" ? "light" : "";
+  return mode === "light" ? color + "-light" : color;
+}
+function sanitizeThemePrefs(p) {
+  return {
+    mode: p && p.mode === "light" ? "light" : "dark",
+    color: p && THEME_COLORS.includes(p.color) ? p.color : "blu"
+  };
+}
+function getThemePrefs() {
+  let raw = null;
+  try { raw = localStorage.getItem(K_THEME); } catch (e) {}
+  if (raw) {
+    if (raw.charAt(0) === "{") { try { return sanitizeThemePrefs(JSON.parse(raw)); } catch (e) {} }
+    if (raw === "light") return { mode: "light", color: "blu" };
+    if (raw === "red") return { mode: "dark", color: "rosso" };
+    if (raw === "auto") return { mode: THEME_LIGHT_MQ && THEME_LIGHT_MQ.matches ? "light" : "dark", color: "blu" };
+  }
+  return { mode: "dark", color: "blu" };
+}
+function saveThemePrefs(prefs) {
+  const p = sanitizeThemePrefs(prefs);
+  try { localStorage.setItem(K_THEME, JSON.stringify(p)); } catch (e) {}
+  return p;
+}
+function applyTheme(prefs) {
+  const p = sanitizeThemePrefs(prefs || getThemePrefs());
+  const attr = themeAttrFor(p.mode, p.color);
+  const root = document.documentElement;
+  if (attr) root.dataset.theme = attr; else delete root.dataset.theme;
+  root.dataset.mode = p.mode;
+  root.dataset.color = p.color;
   const meta = $("#metaThemeColor") || document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", THEME_META_COLORS[t]);
+  if (meta) meta.setAttribute("content", THEME_META_COLORS[attr || "blu"]);
 }
 function syncThemeUI() {
-  const t = getTheme();
-  document.querySelectorAll(".theme-option").forEach(btn => {
-    const on = btn.dataset.themeOption === t;
+  const p = getThemePrefs();
+  const dark = p.mode === "dark";
+  const modeToggle = $("#themeModeToggle");
+  if (modeToggle) { modeToggle.classList.toggle("on", dark); modeToggle.setAttribute("aria-checked", dark ? "true" : "false"); }
+  const modeSub = $("#themeModeSub");
+  if (modeSub) modeSub.textContent = dark ? "interruttore acceso: modalità scura" : "interruttore spento: modalità chiara";
+  document.querySelectorAll(".theme-option[data-theme-color]").forEach(btn => {
+    const on = btn.dataset.themeColor === p.color;
     btn.classList.toggle("active", on);
     btn.setAttribute("aria-checked", on ? "true" : "false");
     btn.tabIndex = on ? 0 : -1;
   });
 }
-function setTheme(theme) {
-  const t = normalizeTheme(theme);
-  localStorage.setItem(K_THEME, t);
-  applyTheme(t);
+function applyThemeAndRefresh() {
+  applyTheme(getThemePrefs());
   syncThemeUI();
   // Re-render the current view so charts and inline accents pick up the new colors.
   if (state.currentView !== "settings") switchView(state.currentView, true);
+}
+function setThemeMode(dark) {
+  const p = getThemePrefs();
+  p.mode = dark ? "dark" : "light";
+  saveThemePrefs(p);
+  applyThemeAndRefresh();
+}
+function setThemeColor(color) {
+  if (!THEME_COLORS.includes(color)) return;
+  const p = getThemePrefs();
+  p.color = color;
+  saveThemePrefs(p);
+  applyThemeAndRefresh();
+}
+function wireThemeSystem() {
+  const modeToggle = $("#themeModeToggle");
+  if (modeToggle) modeToggle.addEventListener("click", () => setThemeMode(getThemePrefs().mode !== "dark"));
+  document.querySelectorAll(".theme-option[data-theme-color]").forEach(btn => btn.addEventListener("click", () => setThemeColor(btn.dataset.themeColor)));
+  applyTheme(getThemePrefs());
+  syncThemeUI();
 }
 function cssVar(name, fallback) {
   try { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v || fallback || ""; }
@@ -422,7 +491,7 @@ function switchView(view, isRestoring) {
   if (view === "technotes") renderTechNotes();
   if (view === "maxlifts") renderMaxLifts();
   if (view === "timer") refreshPresetUI();
-  if (view === "settings") { renderSettingsPlans(); renderSettingsArchive(); syncAutoRestToggleUI(); syncNotifyToggleUI(); syncRestAlertTogglesUI(); syncThemeUI(); renderBackupStatus(); renderAutoBackupUI(); }
+  if (view === "settings") { renderSettingsPlans(); renderSettingsArchive(); syncAutoRestToggleUI(); syncNotifyToggleUI(); syncRestAlertTogglesUI(); syncThemeUI(); renderBackupStatus(); renderAutoBackupUI(); renderReminderUI(); }
   closeDrawer();
   syncNavState(view);
   if (!isRestoring) {
@@ -716,8 +785,9 @@ function openSetEditor(plan, phase, ex, exIdxInPhase, setIndex, existingLog, isL
       if (cur >= ex.sets) archiveExerciseLog(ex, newLogs);
       renderWorkout();
       closeSheet();
-      toast("Serie aggiornata.");
-      if (cur >= ex.sets) maybeSuggestProgression(plan, ex);
+      const progShown = cur >= ex.sets ? maybeSuggestProgression(plan, ex) === true : false;
+      const prShown = !progShown && checkMaxLiftAfterSet(ex, values) === true;
+      if (!prShown) toast("Serie aggiornata.");
       return;
     }
     if (cur >= ex.sets) { closeSheet(); return; }
@@ -735,7 +805,8 @@ function openSetEditor(plan, phase, ex, exIdxInPhase, setIndex, existingLog, isL
     maybeRequestNotifyPermission();
     maybeCelebrate(plan);
     maybeAutoStartRestAfterSet(ex, phase, exIdxInPhase, nowDone);
-    if (nowDone) maybeSuggestProgression(plan, ex);
+    const progShown = nowDone ? maybeSuggestProgression(plan, ex) === true : false;
+    if (!progShown) checkMaxLiftAfterSet(ex, values);
   });
   actions.appendChild(cancelBtn); actions.appendChild(saveBtn); content.appendChild(actions);
   openSheet();
@@ -839,6 +910,35 @@ function setFocusMode(on) {
   if (state.currentView === "workout") renderWorkout();
 }
 
+function buildTodayPlanBanner(plan) {
+  const today = todayIso();
+  const idx = weekdayIndexFromIso(today);
+  const scheduledId = getWeeklyPlanIdForDay(idx);
+  if (!scheduledId || scheduledId === plan.id) return null;
+  if (state.weeklySchedule.skip && state.weeklySchedule.skip[today]) return null;
+  const sp = state.plans.find(p => p.id === scheduledId);
+  if (!sp) return null;
+  const todayEntries = calendarEntriesFor(state.calendar[today] || []);
+  if (todayEntries.some(e => e && e.type === "plan" && e.planId === scheduledId && e.completed)) return null;
+  const banner = el("div", "today-plan-banner");
+  const info = el("div", "tp-info");
+  info.appendChild(el("div", "tp-label", "Scheda di oggi"));
+  info.appendChild(el("div", "tp-title", escapeHtml(sp.title)));
+  banner.appendChild(info);
+  const btn = el("button", "tp-btn", "Apri");
+  btn.type = "button";
+  btn.setAttribute("aria-label", "Apri la scheda di oggi: " + sp.title);
+  btn.addEventListener("click", () => {
+    state.currentPlanId = sp.id;
+    localStorage.setItem(K_LAST_PLAN, sp.id);
+    loadProgressForCurrentPlan();
+    renderDrawer();
+    renderWorkout();
+    const v = $("#view-workout"); if (v) v.scrollTop = 0;
+  });
+  banner.appendChild(btn);
+  return banner;
+}
 function renderWorkout() {
   const main = $("#view-workout");
   main.innerHTML = "";
@@ -895,6 +995,10 @@ function renderWorkout() {
   }
   titleBlock.appendChild(toolbar);
   main.appendChild(titleBlock);
+  if (!focusOn) {
+    const todayBanner = buildTodayPlanBanner(plan);
+    if (todayBanner) main.appendChild(todayBanner);
+  }
 
   const reducedItems = [];
   plan.phases.forEach((phase, phIdx) => {
@@ -1049,7 +1153,8 @@ function renderWorkout() {
         maybeRequestNotifyPermission();
         maybeCelebrate(plan);
         maybeAutoStartRestAfterSet(ex, phase, exIdxInPhase, nowDone);
-        if (nowDone) maybeSuggestProgression(plan, ex);
+        const progShown = nowDone ? maybeSuggestProgression(plan, ex) === true : false;
+        if (!progShown) checkMaxLiftAfterSet(ex, values);
       });
       row.appendChild(check);
 
@@ -1339,10 +1444,10 @@ function openProgressionSuggestion(plan, ex, sg) {
 }
 
 function maybeSuggestProgression(plan, ex) {
-  if (!plan || !ex || ex.type === "circuit") return;
+  if (!plan || !ex || ex.type === "circuit") return false;
   const count = Math.max(0, parseInt(ex.sets, 10) || 0);
   const cur = Number(state.progress[ex.id]) || 0;
-  if (!count || cur < count) return;
+  if (!count || cur < count) return false;
   const logs = ensureSetLogsCover(ex, count, getExerciseSetsLog(ex.id));
   const result = evaluateProgression(ex, logs);
   let changed = false;
@@ -1357,16 +1462,17 @@ function maybeSuggestProgression(plan, ex) {
   const streak = baseStreak + (result.belowMin ? 1 : 0);
   if ((parseInt(ex.belowMinStreak, 10) || 0) !== streak) { ex.belowMinStreak = streak; changed = true; }
   if (result.belowMin) {
-    if (streak < 2) { if (changed) savePlans(); return; }
+    if (streak < 2) { if (changed) savePlans(); return false; }
     suggestion = buildDeloadSuggestion(ex);
-    if (!suggestion) { if (changed) savePlans(); return; }
+    if (!suggestion) { if (changed) savePlans(); return false; }
   }
   if (changed) savePlans();
-  if (!suggestion) return;
+  if (!suggestion) return false;
   const promptKey = plan.id + "|" + ex.id + "|" + suggestion.key;
-  if (progressionPrompted.has(promptKey)) return;
+  if (progressionPrompted.has(promptKey)) return false;
   progressionPrompted.add(promptKey);
   openProgressionSuggestion(plan, ex, suggestion);
+  return true;
 }
 
 /* Technical notes linked to an exercise, readable from the workout card. */
@@ -1461,6 +1567,7 @@ function clearPlanProgress(plan) {
   clearSessionStart(plan.id);
   state.celebratedSession = false;
   progressionPrompted.clear();
+  prPromptDeclined.clear();
 }
 function fmtDuration(sec) {
   sec = Math.max(0, Math.round(Number(sec) || 0));
@@ -1498,11 +1605,20 @@ function buildSessionFromProgress(plan) {
     if (ex.type === "circuit") {
       circuitsTotal++;
       const p = state.progress[ex.id] || { completedRounds: 0, currentStepIndex: 0 };
+      const stepsLen = (ex.steps || []).length;
       const roundsDone = Math.min(ex.rounds, Math.max(0, Number(p.completedRounds) || 0));
       const done = roundsDone >= ex.rounds;
       if (done) { exercisesDone++; circuitsDone++; }
-      if (roundsDone > 0 || (Number(p.currentStepIndex) || 0) > 0) {
-        exercises.push({ id: ex.id, type: "circuit", name: ex.name || "Circuito", pattern: "", done, rounds: ex.rounds, roundsDone, reps: "", sets: [], volume: null });
+      const curStep = Math.min(stepsLen, Math.max(0, Number(p.currentStepIndex) || 0));
+      const stepsDoneCount = roundsDone * stepsLen + (done ? 0 : curStep);
+      if (roundsDone > 0 || curStep > 0) {
+        exercises.push({
+          id: ex.id, type: "circuit", name: ex.name || "Circuito",
+          pattern: PATTERN_LABELS[ex.pattern] ? ex.pattern : "",
+          done, rounds: ex.rounds, roundsDone, stepsCount: stepsLen,
+          setsDone: stepsDoneCount, setsTotal: ex.rounds * stepsLen,
+          reps: "", sets: [], volume: null
+        });
       }
       return;
     }
@@ -1624,9 +1740,9 @@ function buildSessionExerciseList(session, prevSession) {
     const item = el("div", "session-ex");
     const head = el("div", "session-ex-head");
     const name = el("span", "session-ex-name", escapeHtml(ex.name || "Esercizio"));
-    if (ex.type !== "circuit" && ex.pattern && PATTERN_LABELS[ex.pattern]) name.appendChild(el("span", "pattern-badge", escapeHtml(PATTERN_LABELS[ex.pattern])));
+    if (ex.pattern && PATTERN_LABELS[ex.pattern]) name.appendChild(el("span", "pattern-badge", escapeHtml(PATTERN_LABELS[ex.pattern])));
     head.appendChild(name);
-    head.appendChild(el("span", "session-ex-meta", ex.type === "circuit" ? `${ex.roundsDone}/${ex.rounds} giri` : `${ex.setsDone}/${ex.setsTarget} serie`));
+    head.appendChild(el("span", "session-ex-meta", ex.type === "circuit" ? `${ex.roundsDone}/${ex.rounds} giri` + (ex.setsDone ? ` · ${ex.setsDone} serie` : "") : `${ex.setsDone}/${ex.setsTarget} serie`));
     item.appendChild(head);
     if (ex.type !== "circuit") {
       const subParts = [];
@@ -1757,7 +1873,11 @@ function sanitizeSessionExercise(raw) {
   if (type === "circuit") {
     const rounds = Math.max(1, parseInt(raw.rounds, 10) || 1);
     const roundsDone = Math.max(0, Math.min(rounds, parseInt(raw.roundsDone, 10) || 0));
-    return { id: raw.id || "", type: "circuit", name, pattern: "", done: roundsDone >= rounds, rounds, roundsDone, reps: "", sets: [], volume: null };
+    const stepsCount = Math.max(0, Math.min(200, parseInt(raw.stepsCount, 10) || 0));
+    const setsTotal = Math.max(0, parseInt(raw.setsTotal, 10) || rounds * stepsCount);
+    const setsDone = Math.max(0, Math.min(setsTotal || 9999, parseInt(raw.setsDone, 10) || roundsDone * stepsCount));
+    const pattern = PATTERN_LABELS[raw.pattern] ? raw.pattern : "";
+    return { id: raw.id || "", type: "circuit", name, pattern, done: roundsDone >= rounds, rounds, roundsDone, stepsCount, setsDone, setsTotal, reps: "", sets: [], volume: null };
   }
   const sets = Array.isArray(raw.sets) ? raw.sets.filter(s => s && typeof s === "object").map(normalizeSetLog) : [];
   const setsTarget = Math.max(1, parseInt(raw.setsTarget, 10) || sets.length || 1);
@@ -1823,7 +1943,7 @@ function renderHistory() {
     const w = weekStartIso(s.date);
     if (!weekSets[w]) return;
     (s.exercises || []).forEach(ex => {
-      if (!ex || ex.type === "circuit") return;
+      if (!ex) return;
       const n = Number(ex.setsDone) || 0;
       if (!n) return;
       if (PATTERN_LABELS[ex.pattern]) weekSets[w][ex.pattern] += n;
@@ -1869,9 +1989,9 @@ function renderHistory() {
   table.innerHTML = head;
   tableWrap.appendChild(table);
   const hint = $("#historyPatternHint");
-  if (!totalPatternSets && !unassignedSets) hint.textContent = "Assegna un pattern (Spinta, Tirata, Skill, Gambe, Core) agli esercizi nell'editor della scheda: qui vedrai le serie completate ogni settimana.";
-  else if (!totalPatternSets && unassignedSets) hint.textContent = "Le serie completate non hanno un pattern: assegnalo agli esercizi nell'editor della scheda (Spinta, Tirata, Skill, Gambe, Core).";
-  else if (unassignedSets) hint.textContent = (unassignedSets === 1 ? "1 serie senza pattern non è conteggiata." : unassignedSets + " serie senza pattern non sono conteggiate.") + " Assegna un pattern nell'editor della scheda.";
+  if (!totalPatternSets && !unassignedSets) hint.textContent = "Assegna un pattern (Spinta, Tirata, Skill, Gambe, Core) agli esercizi e ai circuiti nell'editor della scheda: qui vedrai le serie completate ogni settimana.";
+  else if (!totalPatternSets && unassignedSets) hint.textContent = "Le serie completate non hanno un pattern: assegnalo agli esercizi e ai circuiti nell'editor della scheda (Spinta, Tirata, Skill, Gambe, Core).";
+  else if (unassignedSets) hint.textContent = (unassignedSets === 1 ? "1 serie senza pattern non è conteggiata." : unassignedSets + " serie senza pattern non sono conteggiate.") + " Assegna un pattern nell'editor della scheda (vale anche per i circuiti).";
   else hint.textContent = "";
 
   const list = $("#historyList");
@@ -2769,7 +2889,7 @@ function renderSettingsArchive() {
     list.appendChild(row);
   });
 }
-function buildCircuitEditor(circuit, exBlock) {
+function buildCircuitEditor(circuit, exBlock, nameCatalog) {
   const nf = el("div", "field", "<label>Titolo circuito</label>");
   const ni = el("input"); ni.type = "text"; ni.value = circuit.name; ni.placeholder = "Es. Circuito gambe";
   ni.addEventListener("input", () => circuit.name = ni.value);
@@ -2796,6 +2916,16 @@ function buildCircuitEditor(circuit, exBlock) {
   restBetRoundsI.addEventListener("input", () => circuit.restBetweenRounds = parseInt(restBetRoundsI.value, 10) || 0);
   restBetRoundsF.appendChild(restBetRoundsI);
   row2.appendChild(restBetExF); row2.appendChild(restBetRoundsF); exBlock.appendChild(row2);
+
+  const patF = el("div", "field", "<label>Pattern (per le statistiche)</label>");
+  const patI = el("select");
+  [["", "Non assegnato"]].concat(PATTERN_OPTIONS).forEach(([v, l]) => {
+    const o = document.createElement("option"); o.value = v; o.textContent = l;
+    if ((circuit.pattern || "") === v) o.selected = true;
+    patI.appendChild(o);
+  });
+  patI.addEventListener("change", () => { circuit.pattern = patI.value; });
+  patF.appendChild(patI); exBlock.appendChild(patF);
 
   const stepsWrap = el("div");
   exBlock.appendChild(stepsWrap);
@@ -2834,12 +2964,20 @@ function buildCircuitEditor(circuit, exBlock) {
 
       const stNameF = el("div", "field", "<label>Nome esercizio</label>");
       const stNameI = el("input"); stNameI.type = "text"; stNameI.value = st.name || "";
-      stNameI.addEventListener("input", () => st.name = stNameI.value);
+      if (nameCatalog) { stNameI.setAttribute("list", "exerciseNamePresets"); stNameI.autocomplete = "off"; }
       stNameF.appendChild(stNameI); stBlock.appendChild(stNameF);
 
       const stRepsF = el("div", "field", "<label>Ripetizioni / durata</label>");
       const stRepsI = el("input"); stRepsI.type = "text"; stRepsI.value = st.reps || ""; stRepsI.placeholder = "10 rip. / 20s";
-      stRepsI.addEventListener("input", () => st.reps = stRepsI.value);
+      let stRepsTouched = false;
+      stRepsI.addEventListener("input", () => { stRepsTouched = true; st.reps = stRepsI.value; });
+      const stIsNew = !String(st.name || "").trim() && !String(st.reps || "").trim();
+      stNameI.addEventListener("input", () => {
+        st.name = stNameI.value;
+        if (!stIsNew || stRepsTouched) return;
+        const tpl = nameCatalog ? findExerciseTemplate(nameCatalog, stNameI.value) : null;
+        if (tpl && tpl.reps && !String(stRepsI.value || "").trim()) { st.reps = tpl.reps; stRepsI.value = tpl.reps; }
+      });
       stRepsF.appendChild(stRepsI); stBlock.appendChild(stRepsF);
 
       stepsWrap.appendChild(stBlock);
@@ -2855,6 +2993,46 @@ function buildCircuitEditor(circuit, exBlock) {
   const noteI = el("input"); noteI.type = "text"; noteI.value = circuit.note || "";
   noteI.addEventListener("input", () => circuit.note = noteI.value);
   noteF.appendChild(noteI); exBlock.appendChild(noteF);
+}
+
+/* Names already used in plans, circuits, max lifts and history: offered as
+   suggestions when adding an exercise, with their usual pattern and rests. */
+function exerciseCatalog() {
+  const map = new Map();
+  const consider = (name, tpl) => {
+    const key = exerciseHistoryKey(name);
+    if (!key) return;
+    const cur = map.get(key) || { name: String(name).trim().slice(0, 80), count: 0, pattern: "", sets: null, reps: "", restSeconds: null, restAfter: null };
+    cur.count++;
+    const t = tpl || {};
+    if (!cur.pattern && PATTERN_LABELS[t.pattern]) cur.pattern = t.pattern;
+    if (cur.sets === null && t.sets) cur.sets = t.sets;
+    if (!cur.reps && t.reps) cur.reps = String(t.reps);
+    if (cur.restSeconds === null && typeof t.restSeconds === "number" && !isNaN(t.restSeconds)) cur.restSeconds = t.restSeconds;
+    if (cur.restAfter === null && typeof t.restAfter === "number" && !isNaN(t.restAfter)) cur.restAfter = t.restAfter;
+    map.set(key, cur);
+  };
+  (state.plans || []).forEach(p => (p.phases || []).forEach(ph => (ph.exercises || []).forEach(ex => {
+    if (!ex || ex.type === "circuit") return;
+    consider(ex.name, {
+      pattern: ex.pattern, sets: parseInt(ex.sets, 10) || null, reps: ex.reps || "",
+      restSeconds: ex.restSeconds !== undefined && ex.restSeconds !== "" ? Number(ex.restSeconds) : undefined,
+      restAfter: ex.restAfter !== undefined && ex.restAfter !== "" ? Number(ex.restAfter) : undefined
+    });
+  })));
+  (state.plans || []).forEach(p => (p.phases || []).forEach(ph => (ph.exercises || []).forEach(c => {
+    if (!c || c.type !== "circuit") return;
+    (c.steps || []).forEach(st => consider(st.name, { reps: st.reps || "" }));
+  })));
+  (state.maxLiftOrder || []).forEach(n => consider(n, {}));
+  (state.maxLifts || []).forEach(e => consider(e && e.exercise, {}));
+  Object.keys(state.exerciseHistory || {}).forEach(k => { const r = state.exerciseHistory[k]; if (r && r.name) consider(r.name, {}); });
+  return Array.from(map.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, "it"));
+}
+function findExerciseTemplate(catalog, name) {
+  const key = exerciseHistoryKey(name);
+  if (!key || !catalog) return null;
+  return catalog.find(x => exerciseHistoryKey(x.name) === key) || null;
 }
 
 function openPlanForm(planId) {
@@ -2886,6 +3064,10 @@ function openPlanForm(planId) {
 
   const phasesWrap = el("div");
   content.appendChild(phasesWrap);
+  const nameCatalog = exerciseCatalog();
+  const nameDatalist = el("datalist"); nameDatalist.id = "exerciseNamePresets";
+  nameCatalog.forEach(item => { const o = document.createElement("option"); o.value = item.name; nameDatalist.appendChild(o); });
+  content.appendChild(nameDatalist);
 
   function moveExerciseBlock(exBlock, x, y) {
     // Find the phase under the finger (skip the dragged block itself), then place the block inside it.
@@ -2959,13 +3141,14 @@ function openPlanForm(planId) {
         exHeader.appendChild(exHeaderActions); exBlock.appendChild(exHeader);
 
         if (ex.type === "circuit") {
-          buildCircuitEditor(ex, exBlock);
+          buildCircuitEditor(ex, exBlock, nameCatalog);
           exList.appendChild(exBlock);
           return;
         }
 
         const nf = el("div", "field", "<label>Nome esercizio</label>");
-        const ni = el("input"); ni.type = "text"; ni.value = ex.name; ni.addEventListener("input", () => ex.name = ni.value);
+        const ni = el("input"); ni.type = "text"; ni.value = ex.name; ni.setAttribute("list", "exerciseNamePresets"); ni.autocomplete = "off"; ni.placeholder = "Scrivi o scegli un esercizio";
+        ni.addEventListener("input", () => ex.name = ni.value);
         nf.appendChild(ni); exBlock.appendChild(nf);
 
         const typeF = el("div", "field", "<label>Tipo di serie</label>");
@@ -3160,6 +3343,28 @@ function openPlanForm(planId) {
         restAfterI.addEventListener("input", () => ex.restAfter = parseInt(restAfterI.value, 10) || 0);
         restAfterF.appendChild(restAfterI);
         row2.appendChild(restF); row2.appendChild(restAfterF); exBlock.appendChild(row2);
+
+        // Quick add: for a new exercise, a known name fills the usual pattern,
+        // sets, reps and rests. Fields the user already changed are left alone.
+        if (!String(ex.name || "").trim()) {
+          const presetTouched = { pattern: false, sets: false, reps: false, restSeconds: false, restAfter: false };
+          setsI.addEventListener("input", () => { presetTouched.sets = true; });
+          repsI.addEventListener("input", () => { presetTouched.reps = true; });
+          restI.addEventListener("input", () => { presetTouched.restSeconds = true; });
+          restAfterI.addEventListener("input", () => { presetTouched.restAfter = true; });
+          patternI.addEventListener("change", () => { presetTouched.pattern = true; });
+          const applyExercisePreset = () => {
+            const tpl = findExerciseTemplate(nameCatalog, ni.value);
+            if (!tpl) return;
+            if (!presetTouched.pattern && !ex.pattern && tpl.pattern) { ex.pattern = tpl.pattern; patternI.value = tpl.pattern; }
+            if (!presetTouched.reps && !String(ex.reps || "").trim() && tpl.reps) { ex.reps = tpl.reps; repsI.value = tpl.reps; }
+            if (!presetTouched.sets && tpl.sets) { ex.sets = tpl.sets; setsI.value = tpl.sets; }
+            if (!presetTouched.restSeconds && tpl.restSeconds !== null) { ex.restSeconds = tpl.restSeconds; restI.value = tpl.restSeconds; }
+            if (!presetTouched.restAfter && tpl.restAfter !== null) { ex.restAfter = tpl.restAfter; restAfterI.value = tpl.restAfter; }
+          };
+          ni.addEventListener("input", applyExercisePreset);
+          ni.addEventListener("change", applyExercisePreset);
+        }
 
         const noteF = el("div", "field", "<label>Nota (opzionale)</label>");
         const noteI = el("input"); noteI.type = "text"; noteI.value = ex.note || "";
@@ -3425,6 +3630,135 @@ function calEntryLabel(entry) {
   return CAL_TYPE_LABEL[entry.type] || "";
 }
 
+/* ---- weekly schedule ("settimana tipo"): one plan per weekday, added to the
+   calendar automatically for the next weeks, starting from today. ---- */
+const WEEK_DAY_LABELS = ["Lunedì", "Martedì", "Mercoledì", "Giovedì", "Venerdì", "Sabato", "Domenica"];
+const WEEKLY_SCHEDULE_WEEKS = 8;
+function sanitizeWeeklySchedule(raw) {
+  const src = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  const days = {};
+  const srcDays = src.days && typeof src.days === "object" && !Array.isArray(src.days) ? src.days : {};
+  for (let i = 0; i < 7; i++) {
+    const v = srcDays[String(i)];
+    if (typeof v === "string" && v.trim()) days[String(i)] = v.trim();
+  }
+  const skip = {};
+  const srcSkip = src.skip && typeof src.skip === "object" && !Array.isArray(src.skip) ? src.skip : {};
+  Object.keys(srcSkip).forEach(k => { if (/^\d{4}-\d{2}-\d{2}$/.test(k) && srcSkip[k]) skip[k] = true; });
+  return { days, skip };
+}
+function countWeeklyScheduleDays(raw) { return Object.keys(sanitizeWeeklySchedule(raw).days).length; }
+function weekdayIndexFromIso(iso) { const d = new Date(iso + "T00:00:00"); return (d.getDay() + 6) % 7; }
+function getWeeklyPlanIdForDay(dayIdx) {
+  const id = state.weeklySchedule && state.weeklySchedule.days ? state.weeklySchedule.days[String(dayIdx)] : "";
+  if (!id) return "";
+  return state.plans.some(p => p && p.id === id && !p.archived) ? id : "";
+}
+function applyWeeklySchedule() {
+  if (!state.weeklySchedule) state.weeklySchedule = { days: {}, skip: {} };
+  const days = state.weeklySchedule.days, skip = state.weeklySchedule.skip;
+  const today = todayIso();
+  Object.keys(skip).forEach(k => { if (k < today) delete skip[k]; });
+  const active = new Set(state.plans.filter(p => p && !p.archived).map(p => p.id));
+  let added = 0;
+  for (let off = 0; off < WEEKLY_SCHEDULE_WEEKS * 7; off++) {
+    const ds = addDaysIso(today, off);
+    const planId = days[String(weekdayIndexFromIso(ds))];
+    if (!planId || !active.has(planId) || skip[ds]) continue;
+    const entries = Array.isArray(state.calendar[ds]) ? state.calendar[ds] : [];
+    if (entries.some(e => e && e.type === "plan" && e.planId === planId)) continue;
+    if (!Array.isArray(state.calendar[ds])) state.calendar[ds] = [];
+    state.calendar[ds].push({ id: uid("cal"), type: "plan", planId, label: "", completed: false, scheduled: true });
+    added++;
+  }
+  if (added) saveCalendar();
+  saveWeeklySchedule();
+  return added;
+}
+/* Remove future, uncompleted entries that the weekly schedule added but that
+   no longer match it (day cleared or plan changed). */
+function pruneWeeklyScheduleEntries() {
+  const today = todayIso();
+  const days = (state.weeklySchedule && state.weeklySchedule.days) || {};
+  let removed = 0;
+  Object.keys(state.calendar).forEach(ds => {
+    if (ds < today) return;
+    const list = state.calendar[ds];
+    if (!Array.isArray(list)) return;
+    const want = days[String(weekdayIndexFromIso(ds))] || "";
+    const kept = list.filter(e => {
+      if (!e || e.type !== "plan" || e.completed || e.scheduled !== true) return true;
+      if (want && e.planId === want) return true;
+      removed++;
+      return false;
+    });
+    if (kept.length) state.calendar[ds] = kept; else delete state.calendar[ds];
+  });
+  if (removed) saveCalendar();
+  return removed;
+}
+function renderWeeklySchedule() {
+  const wrap = $("#calWeeklySchedule");
+  if (!wrap) return;
+  wrap.innerHTML = "";
+  const list = el("div", "ws-list");
+  const plans = state.plans.filter(p => p && !p.archived);
+  WEEK_DAY_LABELS.forEach((label, idx) => {
+    const row = el("div", "ws-row" + (getWeeklyPlanIdForDay(idx) ? " has-plan" : ""));
+    row.appendChild(el("span", "ws-day", label));
+    const sel = el("select", "ws-select");
+    sel.setAttribute("aria-label", "Scheda del " + label.toLowerCase());
+    const none = document.createElement("option"); none.value = ""; none.textContent = "Nessuna"; sel.appendChild(none);
+    orderedGroups().forEach(g => {
+      const groupPlans = plans.filter(p => p.group === g);
+      if (!groupPlans.length) return;
+      const og = document.createElement("optgroup"); og.label = g;
+      groupPlans.forEach(p => { const o = document.createElement("option"); o.value = p.id; o.textContent = p.title; og.appendChild(o); });
+      sel.appendChild(og);
+    });
+    sel.value = getWeeklyPlanIdForDay(idx);
+    sel.addEventListener("change", () => {
+      const dayKey = String(idx);
+      if (sel.value) state.weeklySchedule.days[dayKey] = sel.value; else delete state.weeklySchedule.days[dayKey];
+      const today = todayIso();
+      if (idx === weekdayIndexFromIso(today) && sel.value) delete state.weeklySchedule.skip[today];
+      saveWeeklySchedule();
+      const removed = pruneWeeklyScheduleEntries();
+      const added = applyWeeklySchedule();
+      renderCalendar();
+      if (!sel.value) toast(removed ? "Giorno rimosso dalla settimana tipo (" + removed + (removed === 1 ? " allenamento tolto" : " allenamenti tolti") + " dal calendario)." : "Giorno rimosso dalla settimana tipo.");
+      else if (added || removed) toast("Settimana tipo aggiornata" + (added ? ": " + added + (added === 1 ? " aggiunto" : " aggiunti") : "") + (removed ? (added ? ", " : ": ") + removed + (removed === 1 ? " rimosso" : " rimossi") : "") + ".");
+      else toast("Settimana tipo aggiornata.");
+    });
+    row.appendChild(sel);
+    list.appendChild(row);
+  });
+  wrap.appendChild(list);
+  const hint = $("#calWeeklyHint");
+  if (hint) hint.textContent = "Scegli la scheda per ogni giorno: l'app la aggiunge da sola al calendario per le prossime " + WEEKLY_SCHEDULE_WEEKS + " settimane, a partire da oggi. Togliendo un allenamento dal calendario, quel giorno non viene riaggiunto.";
+  const summary = $("#calWeeklySummary");
+  if (summary) {
+    const n = Object.values((state.weeklySchedule && state.weeklySchedule.days) || {}).filter(Boolean).length;
+    summary.textContent = n ? n + (n === 1 ? " giorno su 7" : " giorni su 7") : "Nessun giorno";
+  }
+}
+function previewWeeklyScheduleMerge(incoming) {
+  const inc = sanitizeWeeklySchedule(incoming);
+  const cur = sanitizeWeeklySchedule(state.weeklySchedule);
+  let n = 0;
+  Object.keys(inc.days).forEach(d => { if (!cur.days[d]) n++; });
+  return n;
+}
+function mergeWeeklySchedule(incoming) {
+  const inc = sanitizeWeeklySchedule(incoming);
+  const cur = sanitizeWeeklySchedule(state.weeklySchedule);
+  let n = 0;
+  Object.keys(inc.days).forEach(d => { if (!cur.days[d]) { cur.days[d] = inc.days[d]; n++; } });
+  Object.keys(inc.skip).forEach(k => { cur.skip[k] = true; });
+  state.weeklySchedule = cur;
+  return n;
+}
+
 /* ---- week duplication ---- */
 function isoFromDateObj(d) { return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
 function addDaysIso(iso, days) { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + days); return isoFromDateObj(d); }
@@ -3466,9 +3800,9 @@ function duplicateSelectedWeek() {
     const dstEntries = state.calendar[dst] || [];
     srcEntries.forEach(e => {
       if (!e || typeof e !== "object") return;
-      const dup = dstEntries.some(x => x.type === e.type && (x.planId || "") === (e.planId || "") && (x.label || "") === (e.label || ""));
+      const dup = dstEntries.some(x => x.type === e.type && (x.planId || "") === (e.planId || "") && (x.label || "") === (e.label || "") && (x.time || "") === (e.time || ""));
       if (dup) { skipped++; return; }
-      dstEntries.push({ id: uid("cal"), type: e.type, planId: e.planId || "", label: e.label || "", completed: false });
+      dstEntries.push({ id: uid("cal"), type: e.type, planId: e.planId || "", label: e.label || "", time: e.time || "", completed: false });
       added++;
     });
     if (dstEntries.length) state.calendar[dst] = dstEntries;
@@ -3534,10 +3868,11 @@ function renderCalendar() {
   upcomingDates.forEach(ds => {
     state.calendar[ds].forEach(entry => {
       const row = el("div", "cal-upcoming-row");
-      row.innerHTML = `<span>${entry.completed ? "✓ " : ""}${escapeHtml(calEntryLabel(entry))}</span><span class="date">${fmtDate(ds)}</span>`;
+      row.innerHTML = `<span>${entry.completed ? "✓ " : ""}${entry.time ? escapeHtml(entry.time) + " · " : ""}${escapeHtml(calEntryLabel(entry))}</span><span class="date">${fmtDate(ds)}</span>`;
       upcoming.appendChild(row);
     });
   });
+  renderWeeklySchedule();
   updateCalDupUI();
 }
 
@@ -3578,8 +3913,12 @@ function openCalendarForm(dateStr) {
     if (!entries.length) entriesWrap.appendChild(el("div", "playlist-empty", "Nessun allenamento programmato per questo giorno."));
     entries.forEach((entry) => {
       const row = el("div", "card-row");
-      row.innerHTML = `<div class="r-info"><div class="r-title">${entry.completed ? "✓ " : ""}${escapeHtml(calEntryLabel(entry))}</div></div>`;
+      row.innerHTML = `<div class="r-info"><div class="r-title">${entry.completed ? "✓ " : ""}${escapeHtml(calEntryLabel(entry))}</div>${entry.time ? `<div class="r-sub">ore ${escapeHtml(entry.time)}</div>` : ""}</div>`;
       const actions = el("div", "r-actions");
+      const editBtn = el("button", "icon-mini", "✎");
+      editBtn.title = "Modifica allenamento"; editBtn.setAttribute("aria-label", "Modifica allenamento");
+      editBtn.addEventListener("click", () => openCalendarEntryEdit(dateStr, entry.id));
+      actions.appendChild(editBtn);
       const doneBtn = el("button", "icon-mini" + (entry.completed ? "" : ""), entry.completed ? "↺" : "✓");
       doneBtn.title = entry.completed ? "Segna come non completato" : "Segna come completato";
       doneBtn.setAttribute("aria-label", doneBtn.title);
@@ -3587,6 +3926,11 @@ function openCalendarForm(dateStr) {
       const delBtn = el("button", "icon-mini danger", "🗑");
       delBtn.title = "Elimina allenamento"; delBtn.setAttribute("aria-label", "Elimina allenamento");
       delBtn.addEventListener("click", () => {
+        const schPlan = (state.weeklySchedule.days || {})[String(weekdayIndexFromIso(dateStr))] || "";
+        if (entry.type === "plan" && entry.planId && entry.planId === schPlan) {
+          state.weeklySchedule.skip[dateStr] = true;
+          saveWeeklySchedule();
+        }
         state.calendar[dateStr] = state.calendar[dateStr].filter(e => e.id !== entry.id);
         if (!state.calendar[dateStr].length) delete state.calendar[dateStr];
         saveCalendar(); renderCalendar(); closeSheet();
@@ -3617,9 +3961,17 @@ function openCalendarForm(dateStr) {
   const labelI = el("input"); labelI.type = "text"; labelI.placeholder = "Es. Nuoto, escursione...";
   labelF.appendChild(labelI); addBlock.appendChild(labelF);
 
+  const timeF = el("div", "field", '<label for="calEntryTime">Ora (facoltativa)</label>');
+  const timeI = el("input"); timeI.type = "time"; timeI.id = "calEntryTime";
+  timeF.appendChild(timeI); addBlock.appendChild(timeF);
+  const timeHint = el("div", "gen-hint", 'Se imposti un orario, i promemoria "ore prima" si calcolano da qui. Senza orario valgono gli orari dei promemoria.');
+  addBlock.appendChild(timeHint);
+
   function syncVisibility() {
     planF.style.display = typeI.value === "plan" ? "block" : "none";
     labelF.style.display = typeI.value === "custom" ? "block" : "none";
+    timeF.style.display = typeI.value === "rest" ? "none" : "block";
+    timeHint.style.display = typeI.value === "rest" ? "none" : "block";
   }
   typeI.addEventListener("change", syncVisibility); syncVisibility();
 
@@ -3672,17 +4024,17 @@ function openCalendarForm(dateStr) {
   const addBtn = el("button", "btn-add", "+ Aggiungi a questo giorno");
   addBtn.addEventListener("click", () => {
     if (typeI.value === "plan" && !planI.value) { toast("Crea prima una scheda di allenamento."); return; }
-    const makeEntry = () => ({ id: uid("cal"), type: typeI.value, planId: planI.value || "", label: labelI.value.trim(), completed: false });
+    const makeEntry = () => ({ id: uid("cal"), type: typeI.value, planId: planI.value || "", label: labelI.value.trim(), time: typeI.value === "rest" ? "" : (timeI.value || ""), completed: false });
     if (!recurrenceOn) {
       entries.push(makeEntry());
       saveCalendar(); renderEntries(); renderCalendar();
-      labelI.value = ""; typeI.value = "plan"; syncVisibility();
+      labelI.value = ""; timeI.value = ""; typeI.value = "plan"; syncVisibility();
       toast("Aggiunto.");
       return;
     }
     if (!selectedDays.size) { toast("Scegli almeno un giorno della settimana."); return; }
     const weeks = Math.max(1, Math.min(26, parseInt(recWeeksI.value, 10) || 1));
-    const sigType = typeI.value, sigPlan = planI.value || "", sigLabel = labelI.value.trim();
+    const sigType = typeI.value, sigPlan = planI.value || "", sigLabel = labelI.value.trim(), sigTime = sigType === "rest" ? "" : (timeI.value || "");
     const startD = new Date(dateStr + "T00:00:00");
     let added = 0, skipped = 0;
     for (let w = 0; w < weeks; w++) {
@@ -3694,7 +4046,7 @@ function openCalendarForm(dateStr) {
         const list = state.calendar[iso] || (state.calendar[iso] = []);
         const dup = list.some(e => e.type === sigType && (e.planId || "") === sigPlan && (e.label || "") === sigLabel);
         if (dup) { skipped++; continue; }
-        list.push({ id: uid("cal"), type: sigType, planId: sigPlan, label: sigLabel, completed: false });
+        list.push({ id: uid("cal"), type: sigType, planId: sigPlan, label: sigLabel, time: sigTime, completed: false });
         added++;
       }
     }
@@ -3709,6 +4061,82 @@ function openCalendarForm(dateStr) {
   const closeBtn = el("button", "btn-primary", "Chiudi");
   closeBtn.addEventListener("click", () => { if (!state.calendar[dateStr] || !state.calendar[dateStr].length) delete state.calendar[dateStr]; saveCalendar(); renderCalendar(); closeSheet(); });
   actions.appendChild(closeBtn); content.appendChild(actions);
+  openSheet();
+}
+
+function openCalendarEntryEdit(dateStr, entryId) {
+  const list = state.calendar[dateStr] || [];
+  const entry = list.find(e => e.id === entryId);
+  if (!entry) { openCalendarForm(dateStr); return; }
+
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Modifica allenamento"));
+
+  const dateF = el("div", "field", "<label>Giorno</label>");
+  const dateI = el("input"); dateI.type = "date"; dateI.value = dateStr;
+  dateF.appendChild(dateI); content.appendChild(dateF);
+
+  const typeF = el("div", "field", "<label>Tipo</label>");
+  const typeI = el("select");
+  [["plan", "Scheda di allenamento"], ["rest", "Rest day"], ["cardio", "Cardio"], ["custom", "Personalizzato"]].forEach(([v, l]) => {
+    const o = document.createElement("option"); o.value = v; o.textContent = l; typeI.appendChild(o);
+  });
+  typeI.value = entry.type || "plan";
+  typeF.appendChild(typeI); content.appendChild(typeF);
+
+  const planF = el("div", "field", "<label>Scheda</label>");
+  const planI = el("select");
+  state.plans.forEach(p => { const o = document.createElement("option"); o.value = p.id; o.textContent = p.title; planI.appendChild(o); });
+  planI.value = entry.planId || (state.plans[0] ? state.plans[0].id : "");
+  planF.appendChild(planI); content.appendChild(planF);
+
+  const labelF = el("div", "field", "<label>Etichetta</label>");
+  const labelI = el("input"); labelI.type = "text"; labelI.placeholder = "Es. Nuoto, escursione..."; labelI.value = entry.label || "";
+  labelF.appendChild(labelI); content.appendChild(labelF);
+
+  const timeF = el("div", "field", '<label for="calEditTime">Ora (facoltativa)</label>');
+  const timeI = el("input"); timeI.type = "time"; timeI.id = "calEditTime"; timeI.value = entry.time || "";
+  timeF.appendChild(timeI); content.appendChild(timeF);
+
+  function syncVisibility() {
+    planF.style.display = typeI.value === "plan" ? "block" : "none";
+    labelF.style.display = typeI.value === "custom" ? "block" : "none";
+    timeF.style.display = typeI.value === "rest" ? "none" : "block";
+  }
+  typeI.addEventListener("change", syncVisibility); syncVisibility();
+
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", "Annulla");
+  cancelBtn.addEventListener("click", () => openCalendarForm(dateStr));
+  const saveBtn = el("button", "btn-primary", "Salva");
+  saveBtn.addEventListener("click", () => {
+    const newDate = /^\d{4}-\d{2}-\d{2}$/.test(dateI.value) ? dateI.value : "";
+    if (!newDate) { toast("Scegli un giorno valido."); return; }
+    if (typeI.value === "plan" && !planI.value) { toast("Crea prima una scheda di allenamento."); return; }
+    const oldDate = dateStr;
+    if (newDate !== oldDate) {
+      if (entry.type === "plan" && entry.scheduled === true) {
+        const schPlan = (state.weeklySchedule.days || {})[String(weekdayIndexFromIso(oldDate))] || "";
+        if (entry.planId && entry.planId === schPlan) { state.weeklySchedule.skip[oldDate] = true; saveWeeklySchedule(); }
+      }
+      delete entry.scheduled; // moved by hand: the weekly schedule must not prune or recreate it
+      state.calendar[oldDate] = (state.calendar[oldDate] || []).filter(e => e.id !== entry.id);
+      if (!state.calendar[oldDate].length) delete state.calendar[oldDate];
+      if (!Array.isArray(state.calendar[newDate])) state.calendar[newDate] = [];
+      state.calendar[newDate].push(entry);
+    }
+    entry.type = typeI.value;
+    entry.planId = typeI.value === "plan" ? planI.value : "";
+    entry.label = typeI.value === "custom" ? labelI.value.trim() : "";
+    entry.time = typeI.value === "rest" ? "" : (timeI.value || "");
+    saveCalendar();
+    renderCalendar();
+    toast("Allenamento aggiornato.");
+    openCalendarForm(newDate);
+  });
+  actions.appendChild(cancelBtn); actions.appendChild(saveBtn);
+  content.appendChild(actions);
   openSheet();
 }
 
@@ -4198,6 +4626,59 @@ function buildLineChartSVG(series, showLegend) {
   requestAnimationFrame(() => { scrollDiv.scrollLeft = scrollDiv.scrollWidth; });
 
   return wrap;
+}
+
+/* Personal record suggestion: when a logged set beats an existing max lift
+   for the same exercise (same kind of value), offer to update it. */
+const prPromptDeclined = new Set();
+function maxLiftUnitKind(entry) {
+  const u = String(entry && entry.unit || "").toLowerCase();
+  if (!u) return "";
+  if (u.includes("kg")) return "kg";
+  if (u.includes("min")) return "min";
+  if (u.includes("sec") || /(^|[^a-z])s([^a-z]|$)/.test(u)) return "s";
+  if (u.includes("rip") || u.includes("rep")) return "rep";
+  return "";
+}
+function checkMaxLiftAfterSet(ex, setLog) {
+  if (!ex || ex.type === "circuit") return false;
+  const key = exerciseHistoryKey(ex.name);
+  if (!key || prPromptDeclined.has(key)) return false;
+  const logged = parseLoggedNumber(setLog && setLog.reps);
+  if (logged === null || logged <= 0) return false;
+  const entries = (state.maxLifts || []).filter(e => e && exerciseHistoryKey(e.exercise) === key && e.value !== "" && e.value !== null && !isNaN(Number(e.value)));
+  if (!entries.length) return false;
+  const best = entries.reduce((a, b) => Number(b.value) > Number(a.value) ? b : a);
+  const exKind = exerciseValueUnit(ex) || "rep";
+  const kind = maxLiftUnitKind(best);
+  if (kind === "kg" || (kind && kind !== exKind)) return false;
+  if (!(logged > Number(best.value))) return false;
+  openMaxLiftPrompt(ex, logged, best);
+  return true;
+}
+function openMaxLiftPrompt(ex, loggedValue, currentBest) {
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Nuovo record!"));
+  const unitTxt = currentBest.unit ? " " + escapeHtml(currentBest.unit) : "";
+  const card = el("div", "pr-prompt");
+  card.innerHTML = `<div class="pr-prompt-big">${escapeHtml(String(loggedValue))}${unitTxt}</div>`
+    + `<div class="pr-prompt-sub">${escapeHtml(ex.name)} · massimale attuale: ${escapeHtml(String(currentBest.value))}${unitTxt}</div>`
+    + `<div class="pr-prompt-note">Questa serie supera il massimale salvato. Vuoi aggiornarlo?</div>`;
+  content.appendChild(card);
+  const actions = el("div", "sheet-actions");
+  const noBtn = el("button", "btn-secondary", "Non ora");
+  noBtn.addEventListener("click", () => { prPromptDeclined.add(exerciseHistoryKey(ex.name)); closeSheet(); });
+  const yesBtn = el("button", "btn-primary", "Aggiorna massimale");
+  yesBtn.addEventListener("click", () => {
+    state.maxLifts.push({ id: uid("pr"), exercise: currentBest.exercise, date: todayIso(), value: loggedValue, unit: currentBest.unit || "", note: "", createdAt: Date.now() });
+    if (!state.maxLiftOrder.includes(currentBest.exercise)) { state.maxLiftOrder.push(currentBest.exercise); saveMaxLiftOrder(); }
+    saveMaxLifts();
+    closeSheet();
+    toast("Massimale aggiornato: " + currentBest.exercise + " " + loggedValue + (currentBest.unit ? " " + currentBest.unit : ""), 2800);
+  });
+  actions.appendChild(noBtn); actions.appendChild(yesBtn); content.appendChild(actions);
+  openSheet();
 }
 
 function openMaxLiftForm(entryId) {
@@ -4782,6 +5263,41 @@ function wireAiBuilder() {
   syncAiBuilderUI();
 }
 
+/* Collapsible Settings sections (Dati, Schede di allenamento, Archivio):
+   same look and behaviour as "Scrivi l'allenamento". State is remembered. */
+function getSettingsAccState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(K_SETTINGS_ACC) || "{}");
+    return raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
+  } catch (e) { return {}; }
+}
+function isSettingsAccOpen(key) { return getSettingsAccState()[key] === true; }
+function setSettingsAccOpen(key, open) {
+  const state = getSettingsAccState();
+  if (open) state[key] = true; else delete state[key];
+  try { localStorage.setItem(K_SETTINGS_ACC, JSON.stringify(state)); } catch (e) {}
+}
+function syncSettingsAcc(key) {
+  const toggle = document.querySelector('.settings-acc-head[data-acc-key="' + key + '"]');
+  if (!toggle) return;
+  const panel = document.getElementById(toggle.getAttribute("aria-controls") || "");
+  if (!panel) return;
+  const open = isSettingsAccOpen(key);
+  panel.classList.toggle("hidden", !open);
+  toggle.setAttribute("aria-expanded", open ? "true" : "false");
+}
+function wireSettingsAccordion() {
+  document.querySelectorAll(".settings-acc-head[data-acc-key]").forEach((toggle) => {
+    const key = toggle.getAttribute("data-acc-key");
+    if (!key) return;
+    toggle.addEventListener("click", () => {
+      setSettingsAccOpen(key, !isSettingsAccOpen(key));
+      syncSettingsAcc(key);
+    });
+    syncSettingsAcc(key);
+  });
+}
+
 /* =========================================================
    GENERIC BOTTOM SHEET
    ========================================================= */
@@ -4974,6 +5490,1161 @@ function wireSheetPull() {
 }
 
 /* =========================================================
+   REMINDERS — workout reminders
+   ---------------------------------------------------------
+   ARCHITECTURE (declared on purpose): local best-effort + .ics export.
+   No server, no account, no push, no tracking.
+
+   - Reminders are computed and fired on this device by the app itself
+     (timer + Notification API / service worker). They work while the app
+     is open or kept alive in the background by the browser. NOTHING runs
+     when the app is closed: delivery with the app closed is NOT guaranteed
+     on any browser, and the UI says so.
+   - If a reminder becomes due while the app is closed, the next open shows
+     it once as an in-app notice (handleMissedRemindersOnOpen).
+   - Safety net without a server: "Esporta .ics" writes the scheduled
+     workouts with VALARM alarms. The phone calendar then sends the alerts
+     even with this app closed.
+   - iOS/Safari: web notifications need the PWA added to the Home Screen
+     and explicit permission; if the browser has no Notification API the UI
+     says it and proposes the .ics export.
+   - Timezone: times are built from local date parts, so 07:00 stays 07:00
+     local across DST changes (the plan is recomputed at least every 20 s).
+   ========================================================= */
+/* ---- nickname (Impostazioni, before Aspetto): used by reminder texts.
+   - preset texts use the internal {nickname_prefix} ("Ciao Fede! " or empty)
+   - custom texts can use {nickname} (the plain name, empty if not set) ---- */
+const K_NICKNAME = "mca_nickname_v1";
+function sanitizeNickname(v) { return typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 24) : ""; }
+function getNickname() { try { return sanitizeNickname(localStorage.getItem(K_NICKNAME) || ""); } catch (e) { return ""; } }
+function setNickname(v) {
+  const n = sanitizeNickname(v);
+  try { if (n) localStorage.setItem(K_NICKNAME, n); else localStorage.removeItem(K_NICKNAME); } catch (e) {}
+  return n;
+}
+const REM_TEXT = {
+  dayBefore: { title: "{nickname_prefix}Domani: {scheda}", body: "Prepara borsa e magnesite." },
+  morning: { title: "{nickname_prefix}Oggi: {scheda}", body: "{esercizi} esercizi in programma. Ultima sessione {giorni_da_ultima_sessione} giorni fa." },
+  recovery: { title: "{nickname_prefix}Ti aspetta {scheda}", body: "L'allenamento di oggi non è ancora segnato come fatto. Quando puoi, anche una versione breve va bene." },
+  custom: { title: "{scheda} ti aspetta", body: "{data}: {scheda}, {esercizi} esercizi, {serie} serie." }
+};
+const REM_HORIZON_DAYS = 16;
+const REM_MISSED_WINDOW_MS = 24 * 60 * 60 * 1000;
+const REM_FIRED_KEEP_MS = 21 * 24 * 60 * 60 * 1000;
+const REM_FIRE_GRACE_MS = 90000;
+const REM_LOG_MAX = 80;
+const REM_PLAN_LOG_HORIZON_MS = 48 * 60 * 60 * 1000;
+const REM_WEEKDAY_SHORT = ["Lun", "Mar", "Mer", "Gio", "Ven", "Sab", "Dom"];
+const REM_TYPE_LABELS = { plan: "Scheda", cardio: "Cardio", custom: "Personalizzato" };
+const REM_TYPES = ["plan", "cardio", "custom"];
+const REM_VARIABLES = [
+  ["{scheda}", "scheda o attività"],
+  ["{nickname}", "nickname dalle Impostazioni (vuoto se non impostato)"],
+  ["{tipo}", "Scheda, Cardio o Personalizzato"],
+  ["{data}", "giorno dell'allenamento"],
+  ["{ora}", "orario della voce (se impostato)"],
+  ["{giorni_da_ultima_sessione}", "giorni dall'ultima sessione"],
+  ["{ultima_sessione}", "data dell'ultima sessione"],
+  ["{streak_settimane}", "settimane di fila con almeno 2 sessioni"],
+  ["{sessioni_settimana}", "sessioni nella settimana della voce"],
+  ["{obiettivo}", "obiettivo attivo"],
+  ["{scadenza_obiettivo}", "scadenza dell'obiettivo"],
+  ["{esercizi}", "numero di esercizi"],
+  ["{serie}", "numero di serie"]
+];
+let remSettingsCache = null;
+let remState = null;
+let remEngineReady = false;
+let remTickTimer = null;
+let remTestTimer = null;
+let remTickerBound = false;
+let remListenersBound = false;
+
+/* ---- reminder settings (stored in localStorage, part of the backup) ---- */
+function defaultReminderSettings() {
+  return {
+    enabled: false,
+    dayBefore: { enabled: true, time: "20:00" },
+    morning: { enabled: true, time: "07:00" },
+    custom: [],
+    quiet: { enabled: true, start: "22:00", end: "07:00", mode: "delay" },
+    recovery: { enabled: false, time: "20:00" }
+  };
+}
+function sanitizeRemTime(v, fallback) { return typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : fallback; }
+function sanitizeCustomReminderRule(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const weekdays = Array.isArray(raw.weekdays) ? Array.from(new Set(raw.weekdays.map(n => parseInt(n, 10)).filter(n => n >= 0 && n <= 6))).sort((a, b) => a - b) : [0, 1, 2, 3, 4, 5, 6];
+  const typesRaw = Array.isArray(raw.types) ? raw.types.filter(t => REM_TYPES.includes(t)) : REM_TYPES.slice();
+  const types = REM_TYPES.filter(t => typesRaw.includes(t));
+  const daysN = raw.days === undefined ? 1 : parseInt(raw.days, 10);
+  const hoursN = raw.hours === undefined ? 2 : parseInt(raw.hours, 10);
+  return {
+    id: typeof raw.id === "string" && raw.id ? raw.id : uid("rule"),
+    name: typeof raw.name === "string" && raw.name.trim() ? raw.name.trim().slice(0, 60) : "Promemoria",
+    enabled: raw.enabled !== false,
+    when: raw.when === "hours" ? "hours" : "days",
+    days: isNaN(daysN) ? 1 : Math.max(0, Math.min(14, daysN)),
+    time: sanitizeRemTime(raw.time, "18:00"),
+    hours: isNaN(hoursN) ? 2 : Math.max(1, Math.min(48, hoursN)),
+    weekdays,
+    types,
+    title: typeof raw.title === "string" && raw.title.trim() ? raw.title.trim().slice(0, 120) : REM_TEXT.custom.title,
+    body: typeof raw.body === "string" ? raw.body.slice(0, 400) : REM_TEXT.custom.body
+  };
+}
+function sanitizeReminderSettings(raw) {
+  const def = defaultReminderSettings();
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return def;
+  const out = def;
+  out.enabled = raw.enabled === true;
+  if (raw.dayBefore && typeof raw.dayBefore === "object") {
+    out.dayBefore.enabled = raw.dayBefore.enabled !== false;
+    out.dayBefore.time = sanitizeRemTime(raw.dayBefore.time, def.dayBefore.time);
+  }
+  if (raw.morning && typeof raw.morning === "object") {
+    out.morning.enabled = raw.morning.enabled !== false;
+    out.morning.time = sanitizeRemTime(raw.morning.time, def.morning.time);
+  }
+  if (Array.isArray(raw.custom)) {
+    const seen = new Set();
+    raw.custom.forEach(r => {
+      const rule = sanitizeCustomReminderRule(r);
+      if (!rule || seen.has(rule.id)) return;
+      seen.add(rule.id);
+      out.custom.push(rule);
+    });
+  }
+  if (raw.quiet && typeof raw.quiet === "object") {
+    out.quiet.enabled = raw.quiet.enabled !== false;
+    out.quiet.start = sanitizeRemTime(raw.quiet.start, def.quiet.start);
+    out.quiet.end = sanitizeRemTime(raw.quiet.end, def.quiet.end);
+    out.quiet.mode = raw.quiet.mode === "advance" || raw.quiet.mode === "skip" ? raw.quiet.mode : "delay";
+  }
+  if (raw.recovery && typeof raw.recovery === "object") {
+    out.recovery.enabled = raw.recovery.enabled === true;
+    out.recovery.time = sanitizeRemTime(raw.recovery.time, def.recovery.time);
+  }
+  return out;
+}
+function getReminderSettings() {
+  if (!remSettingsCache) {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(K_REM_SETTINGS) || "null"); } catch (e) { raw = null; }
+    remSettingsCache = sanitizeReminderSettings(raw);
+  }
+  return remSettingsCache;
+}
+function saveReminderSettings() {
+  remSettingsCache = sanitizeReminderSettings(remSettingsCache);
+  try { localStorage.setItem(K_REM_SETTINGS, JSON.stringify(remSettingsCache)); } catch (e) {}
+}
+
+/* ---- runtime state: fired keys, single snoozes, planned snapshot, in-app log ---- */
+function defaultRemState() { return { fired: {}, snoozes: [], planned: {}, log: [] }; }
+function ensureRemState() {
+  if (remState) return remState;
+  remState = defaultRemState();
+  try {
+    const raw = JSON.parse(localStorage.getItem(K_REM_STATE) || "null");
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      if (raw.fired && typeof raw.fired === "object" && !Array.isArray(raw.fired)) {
+        Object.keys(raw.fired).forEach(k => { const v = Number(raw.fired[k]); if (isFinite(v)) remState.fired[k] = v; });
+      }
+      if (Array.isArray(raw.snoozes)) {
+        remState.snoozes = raw.snoozes.filter(s => s && typeof s === "object" && typeof s.id === "string" && isFinite(Number(s.when))).map(s => ({ id: s.id, entryId: typeof s.entryId === "string" ? s.entryId : "", when: Number(s.when), title: String(s.title || ""), body: String(s.body || ""), createdAt: Number(s.createdAt) || 0 }));
+      }
+      if (raw.planned && typeof raw.planned === "object" && !Array.isArray(raw.planned)) {
+        Object.keys(raw.planned).forEach(k => {
+          const p = raw.planned[k];
+          if (p && typeof p === "object" && p.key === k && isFinite(Number(p.when))) remState.planned[k] = { key: k, entryId: String(p.entryId || ""), ruleId: String(p.ruleId || ""), kind: String(p.kind || ""), when: Number(p.when), title: String(p.title || ""), body: String(p.body || ""), tag: String(p.tag || ""), snoozeId: String(p.snoozeId || "") };
+        });
+      }
+      if (Array.isArray(raw.log)) {
+        remState.log = raw.log.filter(e => e && typeof e === "object").slice(0, REM_LOG_MAX).map(e => ({ at: Number(e.at) || 0, kind: String(e.kind || ""), title: String(e.title || "").slice(0, 160), body: String(e.body || "").slice(0, 300), when: Number(e.when) || 0, key: typeof e.key === "string" ? e.key : "" }));
+      }
+    }
+  } catch (e) {}
+  return remState;
+}
+function saveRemState() { if (!remState) return; try { localStorage.setItem(K_REM_STATE, JSON.stringify(remState)); } catch (e) {} }
+function addReminderLog(kind, title, body, whenMs, key) {
+  ensureRemState();
+  remState.log.unshift({ at: Date.now(), kind, title: String(title || "").slice(0, 160), body: String(body || "").slice(0, 300), when: whenMs || 0, key: key || "" });
+  if (remState.log.length > REM_LOG_MAX) remState.log.length = REM_LOG_MAX;
+}
+function removeReminderSnooze(id) { if (!remState || !id) return; remState.snoozes = (remState.snoozes || []).filter(s => s.id !== id); }
+
+/* ---- support & permission ----
+   The permission is NEVER requested on app open: only inside explicit taps
+   (master switch, "Consenti" button, test notification button). */
+function reminderSupported() { try { return typeof window !== "undefined" && "Notification" in window; } catch (e) { return false; } }
+function getNotificationPermission() { if (!reminderSupported()) return "unsupported"; try { return Notification.permission; } catch (e) { return "unsupported"; } }
+function reminderIsIOS() {
+  const ua = (navigator && navigator.userAgent) || "";
+  return /iP(hone|ad|od)/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+function reminderIsStandalone() {
+  try { return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true; } catch (e) { return false; }
+}
+function reminderActive() { const s = getReminderSettings(); return s.enabled === true && reminderSupported() && getNotificationPermission() === "granted"; }
+function requestReminderPermission() {
+  if (!reminderSupported()) return Promise.resolve("unsupported");
+  let perm = getNotificationPermission();
+  if (perm !== "default") return Promise.resolve(perm);
+  try {
+    const p = Notification.requestPermission(() => { renderReminderUI(); });
+    if (p && typeof p.then === "function") return p.then(res => { renderReminderUI(); return res || getNotificationPermission(); }).catch(() => getNotificationPermission());
+    return Promise.resolve(getNotificationPermission());
+  } catch (e) { return Promise.resolve(getNotificationPermission()); }
+}
+
+/* ---- local time helpers (DST-safe: built from local date parts, never UTC math) ---- */
+function parseTimeMinutes(hhmm) {
+  const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm || ""));
+  if (!m) return null;
+  const h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
+  if (h > 23 || mi > 59) return null;
+  return h * 60 + mi;
+}
+function localMsAt(iso, hhmm) {
+  const mins = parseTimeMinutes(hhmm);
+  const total = mins === null ? 0 : mins;
+  const d = new Date(iso + "T00:00:00");
+  d.setHours(Math.floor(total / 60), total % 60, 0, 0);
+  return d.getTime();
+}
+/* Quiet hours: if a reminder falls inside [start, end) it is moved to the
+   start (advance), moved to the end (delay) or dropped (skip). When the
+   advance target is already in the past, the end is used instead so the
+   reminder is not lost. Returns the (possibly new) timestamp or null. */
+function adjustForQuiet(whenMs, nowMs, quiet) {
+  if (!quiet || !quiet.enabled) return whenMs;
+  const s = parseTimeMinutes(quiet.start), e = parseTimeMinutes(quiet.end);
+  if (s === null || e === null || s === e) return whenMs;
+  const wd = new Date(whenMs);
+  const mins = wd.getHours() * 60 + wd.getMinutes();
+  const wrap = s > e;
+  const inside = wrap ? (mins >= s || mins < e) : (mins >= s && mins < e);
+  if (!inside) return whenMs;
+  if (quiet.mode === "skip") return null;
+  const startDay = new Date(wd.getFullYear(), wd.getMonth(), wd.getDate());
+  if (wrap && mins < e) startDay.setDate(startDay.getDate() - 1);
+  const startMs = new Date(startDay.getFullYear(), startDay.getMonth(), startDay.getDate(), Math.floor(s / 60), s % 60, 0, 0).getTime();
+  const endDay = wrap ? new Date(startDay.getFullYear(), startDay.getMonth(), startDay.getDate() + 1) : new Date(startDay.getFullYear(), startDay.getMonth(), startDay.getDate());
+  const endMs = new Date(endDay.getFullYear(), endDay.getMonth(), endDay.getDate(), Math.floor(e / 60), e % 60, 0, 0).getTime();
+  if (quiet.mode === "advance") return startMs > nowMs + 1000 ? startMs : endMs;
+  return endMs;
+}
+
+/* ---- calendar lookup & template variables ---- */
+function findCalendarEntryById(entryId) {
+  if (!entryId) return null;
+  const keys = Object.keys(state.calendar || {});
+  for (const ds of keys) {
+    const list = calendarEntriesFor(state.calendar[ds]);
+    const entry = list.find(e => e && e.id === entryId);
+    if (entry) return { dateStr: ds, entry };
+  }
+  return null;
+}
+function reminderEntryId(entry, ds) { return (entry && entry.id) || ("cal-" + ds + "-" + ((entry && (entry.planId || entry.label || entry.type)) || "x")); }
+function isRemindableEntry(e) { return !!e && typeof e === "object" && !e.completed && e.type !== "rest" && REM_TYPES.includes(e.type); }
+function reminderContextFor(entry, ds) {
+  const type = entry && entry.type && REM_TYPE_LABELS[entry.type] ? entry.type : "plan";
+  const label = entry ? calEntryLabel(entry) : "Scheda";
+  let plan = null;
+  if (type === "plan" && entry) plan = state.plans.find(p => p && p.id === entry.planId) || null;
+  let exercises = 1, sets = 1;
+  if (plan) {
+    exercises = 0; sets = 0;
+    (plan.phases || []).forEach(ph => (ph.exercises || []).forEach(ex => {
+      exercises++;
+      const n = parseInt(ex && ex.sets, 10);
+      sets += (!isNaN(n) && n > 0) ? n : 1;
+    }));
+  }
+  const sessions = (state.sessions || []).filter(s => s && s.date && s.date <= ds).sort((a, b) => (a.date < b.date ? 1 : (a.date > b.date ? -1 : 0)));
+  const last = sessions[0] || null;
+  let daysSince = "tanti";
+  if (last) daysSince = String(Math.max(0, Math.round((new Date(ds + "T00:00:00") - new Date(last.date + "T00:00:00")) / 86400000)));
+  const lastLabel = last ? fmtDayMonth(last.date) : "nessuna";
+  const weekStart = weekStartIso(ds);
+  const weekCounts = {};
+  (state.sessions || []).forEach(s => { if (!s || !s.date) return; const w = weekStartIso(s.date); weekCounts[w] = (weekCounts[w] || 0) + 1; });
+  let streak = 0;
+  let cursor = (weekCounts[weekStart] || 0) >= 2 ? weekStart : addDaysIso(weekStart, -7);
+  while ((weekCounts[cursor] || 0) >= 2) { streak++; cursor = addDaysIso(cursor, -7); }
+  const weekSessions = sessions.filter(s => s.date >= weekStart).length;
+  const activeGoals = state.goals.filter(g => g && !g.achievedDate).sort((a, b) => String(a.targetDate || "9999-12-31").localeCompare(String(b.targetDate || "9999-12-31")));
+  const goal = activeGoals[0] || null;
+  let dataLabel = new Date(ds + "T00:00:00").toLocaleDateString("it-IT", { weekday: "long", day: "numeric", month: "long" });
+  dataLabel = dataLabel.charAt(0).toUpperCase() + dataLabel.slice(1);
+  const nick = getNickname();
+  return {
+    nickname: nick,
+    nickname_prefix: nick ? "Ciao " + nick + "! " : "",
+    scheda: label,
+    tipo: REM_TYPE_LABELS[type] || "Scheda",
+    data: dataLabel,
+    ora: entry && entry.time ? entry.time : "",
+    giorni_da_ultima_sessione: daysSince,
+    ultima_sessione: lastLabel,
+    streak_settimane: String(streak),
+    sessioni_settimana: String(weekSessions),
+    obiettivo: goal ? (goal.title || "obiettivo") : "nessun obiettivo attivo",
+    scadenza_obiettivo: goal && goal.targetDate ? fmtDayMonth(goal.targetDate) : "—",
+    esercizi: String(exercises),
+    serie: String(sets)
+  };
+}
+function renderReminderTemplate(tpl, ctx) {
+  let out = String(tpl === undefined || tpl === null ? "" : tpl);
+  Object.keys(ctx).forEach(k => { out = out.split("{" + k + "}").join(ctx[k]); });
+  out = out.replace(/\b1 giorni\b/g, "1 giorno").replace(/\b1 settimane\b/g, "1 settimana").replace(/\b1 esercizi\b/g, "1 esercizio");
+  // tidy leftovers when an optional variable (like {nickname}) is empty
+  out = out.replace(/[ \t]{2,}/g, " ").replace(/ +([,.!?;:])/g, "$1").replace(/^[\s,;:!?.]+/, "");
+  return out.trim();
+}
+
+/* ---- plan & firing engine ----
+   Each reminder has a stable key: entryId|ruleId|local timestamp. The same
+   key is never fired twice (reloads, ticks, imports), and the notification
+   tag is stable per entry + rule. */
+function collectReminderCandidates(now) {
+  const settings = getReminderSettings();
+  const out = [];
+  if (!settings.enabled) return out;
+  const quiet = settings.quiet;
+  const add = (item) => {
+    const when = adjustForQuiet(item.when, now, quiet);
+    if (when === null) return;
+    item.when = when;
+    item.key = item.baseKey + "|" + when;
+    out.push(item);
+  };
+  const today = todayIso();
+  for (let off = -1; off <= REM_HORIZON_DAYS; off++) {
+    const ds = addDaysIso(today, off);
+    const entries = calendarEntriesFor(state.calendar[ds]).filter(isRemindableEntry);
+    if (!entries.length) continue;
+    const wd = weekdayIndexFromIso(ds);
+    entries.forEach(entry => {
+      const eid = reminderEntryId(entry, ds);
+      const ctx = reminderContextFor(entry, ds);
+      if (settings.dayBefore.enabled) {
+        add({ entryId: eid, ruleId: "dayBefore", kind: "dayBefore", baseKey: eid + "|dayBefore", when: localMsAt(addDaysIso(ds, -1), settings.dayBefore.time), title: renderReminderTemplate(REM_TEXT.dayBefore.title, ctx), body: renderReminderTemplate(REM_TEXT.dayBefore.body, ctx), tag: "mca-rem-" + eid + "-dayBefore" });
+      }
+      if (settings.morning.enabled) {
+        add({ entryId: eid, ruleId: "morning", kind: "morning", baseKey: eid + "|morning", when: localMsAt(ds, settings.morning.time), title: renderReminderTemplate(REM_TEXT.morning.title, ctx), body: renderReminderTemplate(REM_TEXT.morning.body, ctx), tag: "mca-rem-" + eid + "-morning" });
+      }
+      settings.custom.forEach(rule => {
+        if (!rule.enabled) return;
+        if (!rule.types.includes(entry.type)) return;
+        if (!rule.weekdays.includes(wd)) return;
+        let base = null;
+        if (rule.when === "hours") {
+          if (parseTimeMinutes(entry.time) === null) return;
+          base = localMsAt(ds, entry.time) - rule.hours * 3600000;
+        } else {
+          base = localMsAt(addDaysIso(ds, -rule.days), rule.time);
+        }
+        add({ entryId: eid, ruleId: "custom:" + rule.id, kind: "custom", baseKey: eid + "|custom:" + rule.id, when: base, title: renderReminderTemplate(rule.title || REM_TEXT.custom.title, ctx), body: renderReminderTemplate(rule.body || "", ctx), tag: "mca-rem-" + eid + "-c-" + rule.id });
+      });
+    });
+    if (settings.recovery.enabled && ds >= today) {
+      const openEntry = entries[0];
+      const ctx = reminderContextFor(openEntry, ds);
+      const dayKey = "day:" + ds;
+      add({ entryId: reminderEntryId(openEntry, ds), ruleId: "recovery", kind: "recovery", baseKey: dayKey + "|recovery", when: localMsAt(ds, settings.recovery.time), title: renderReminderTemplate(REM_TEXT.recovery.title, ctx), body: renderReminderTemplate(REM_TEXT.recovery.body, ctx), tag: "mca-rem-" + dayKey + "-recovery" });
+    }
+  }
+  (remState.snoozes || []).forEach(sn => {
+    if (!sn || sn.fired) return;
+    const found = sn.entryId ? findCalendarEntryById(sn.entryId) : null;
+    if (sn.entryId && (!found || found.entry.completed)) return;
+    add({ entryId: sn.entryId || "", ruleId: "snooze", kind: "snooze", baseKey: "snooze|" + sn.id, when: sn.when, title: sn.title || "Promemoria allenamento", body: sn.body || "", tag: "mca-rem-snooze-" + sn.id, snoozeId: sn.id });
+  });
+  return out;
+}
+function rescheduleReminders(nowMs) {
+  if (!remEngineReady) return;
+  ensureRemState();
+  const now = nowMs || Date.now();
+  if (!reminderActive()) {
+    if (Object.keys(remState.planned || {}).length) { remState.planned = {}; saveRemState(); }
+    if (remTickTimer) { clearTimeout(remTickTimer); remTickTimer = null; }
+    return;
+  }
+  let dirty = false;
+  const beforeSnoozes = (remState.snoozes || []).length;
+  remState.snoozes = (remState.snoozes || []).filter(sn => {
+    if (!sn || !sn.when) return false;
+    const found = sn.entryId ? findCalendarEntryById(sn.entryId) : null;
+    if (sn.entryId && (!found || found.entry.completed)) return false;
+    if (sn.when < now - REM_MISSED_WINDOW_MS && !remState.fired["snooze|" + sn.id + "|" + sn.when]) return false;
+    return true;
+  });
+  if (remState.snoozes.length !== beforeSnoozes) dirty = true;
+  const cands = collectReminderCandidates(now);
+  const nextPlanned = {};
+  const toFire = [];
+  cands.forEach(item => {
+    if (remState.fired[item.key]) { if (item.snoozeId) { removeReminderSnooze(item.snoozeId); dirty = true; } return; }
+    if (item.when <= now) {
+      if (now - item.when <= REM_FIRE_GRACE_MS) toFire.push(item);
+    } else {
+      nextPlanned[item.key] = { key: item.key, entryId: item.entryId, ruleId: item.ruleId, kind: item.kind, when: item.when, title: item.title, body: item.body, tag: item.tag, snoozeId: item.snoozeId || "" };
+    }
+  });
+  const prevJson = JSON.stringify(remState.planned || {});
+  const nextJson = JSON.stringify(nextPlanned);
+  if (prevJson !== nextJson) {
+    remState.planned = nextPlanned;
+    dirty = true;
+    const logUpTo = now + REM_PLAN_LOG_HORIZON_MS;
+    Object.keys(nextPlanned).forEach(k => {
+      const p = nextPlanned[k];
+      if (p.when > logUpTo) return;
+      if ((remState.log || []).some(l => l && l.kind === "planned" && l.key === k)) return;
+      addReminderLog("planned", p.title, p.body, p.when, k);
+    });
+  }
+  Object.keys(remState.fired || {}).forEach(k => { if (now - remState.fired[k] > REM_FIRED_KEEP_MS) { delete remState.fired[k]; dirty = true; } });
+  if (dirty) saveRemState();
+  toFire.sort((a, b) => a.when - b.when).forEach(item => fireReminderItem(item, now));
+  scheduleReminderTick();
+}
+function scheduleReminderTick() {
+  if (!remEngineReady) return;
+  if (remTickTimer) clearTimeout(remTickTimer);
+  remTickTimer = setTimeout(() => { remTickTimer = null; if (remEngineReady) rescheduleReminders(Date.now()); }, 20000);
+}
+function reminderToastLine(item) {
+  const t = item.title || "Promemoria allenamento";
+  const b = item.body || "";
+  return b ? t + " — " + (b.length > 90 ? b.slice(0, 87) + "…" : b) : t;
+}
+function fireReminderItem(item, now) {
+  ensureRemState();
+  if (!item || !item.key || remState.fired[item.key]) return;
+  const active = reminderActive();
+  remState.fired[item.key] = now || Date.now();
+  delete remState.planned[item.key];
+  if (item.snoozeId) removeReminderSnooze(item.snoozeId);
+  if (!active) {
+    addReminderLog("skipped", item.title, item.body, item.when);
+    saveRemState();
+    renderReminderLog();
+    return;
+  }
+  addReminderLog("sent", item.title, item.body, item.when);
+  saveRemState();
+  showReminderSystemNotification(item);
+  renderReminderLog();
+  if (!document.hidden) toast(reminderToastLine(item), 4200);
+}
+function showReminderSystemNotification(item) {
+  if (!reminderSupported() || getNotificationPermission() !== "granted") return Promise.resolve(false);
+  const isTest = item.kind === "test";
+  const opts = {
+    body: item.body || "",
+    icon: "icons/icon-192.png",
+    badge: "icons/icon-192.png",
+    tag: item.tag || ("mca-rem-" + (item.key || Date.now())),
+    renotify: true,
+    data: { reminder: true, reminderKey: item.key || "", entryId: item.entryId || "", ruleId: item.ruleId || "", kind: item.kind || "", title: item.title || "", body: item.body || "" }
+  };
+  if (!isTest) {
+    opts.actions = [
+      { action: "open", title: "Apri allenamento" },
+      { action: "done", title: "Segna fatto" },
+      { action: "snooze1h", title: "Rinvia 1 ora" },
+      { action: "snoozeEve", title: "Stasera" },
+      { action: "snoozeMorning", title: "Domani mattina" }
+    ];
+  }
+  const title = item.title || "Promemoria allenamento";
+  const fallback = () => {
+    try {
+      const n = new Notification(title, { body: opts.body, tag: opts.tag, icon: opts.icon, data: opts.data });
+      n.onclick = () => { try { window.focus(); } catch (e) {} handleReminderNotificationAction("open", opts.data); };
+      return true;
+    } catch (e) { return false; }
+  };
+  const sw = navigator.serviceWorker;
+  if (sw && typeof sw.getRegistration === "function") {
+    return sw.getRegistration().then(reg => {
+      if (reg && typeof reg.showNotification === "function") return reg.showNotification(title, opts).then(() => true);
+      return fallback();
+    }).catch(() => fallback());
+  }
+  return Promise.resolve(fallback());
+}
+
+/* ---- missed reminders: shown once as an in-app notice on the next open ---- */
+function handleMissedRemindersOnOpen() {
+  ensureRemState();
+  const now = Date.now();
+  const planned = remState.planned || {};
+  const missed = [];
+  Object.keys(planned).forEach(k => {
+    const p = planned[k];
+    if (!p || !p.when || p.when > now) return;
+    if (now - p.when > REM_MISSED_WINDOW_MS) return;
+    if (p.kind === "test") return;
+    if (remState.fired[k]) return;
+    const found = p.entryId ? findCalendarEntryById(p.entryId) : null;
+    if (!found || found.entry.completed) return; // deleted or completed: no ghost reminder
+    if (p.kind === "recovery" || p.ruleId === "recovery") {
+      const m = /^day:(\d{4}-\d{2}-\d{2})\|/.exec(k);
+      const dayDs = m ? m[1] : found.dateStr;
+      const open = calendarEntriesFor(state.calendar[dayDs]).filter(isRemindableEntry);
+      if (!open.length) return;
+    }
+    missed.push(p);
+  });
+  if (!missed.length) return 0;
+  missed.sort((a, b) => a.when - b.when);
+  missed.forEach(p => {
+    remState.fired[p.key] = now;
+    addReminderLog("missed", p.title, p.body, p.when);
+    delete remState.planned[p.key];
+    if (p.snoozeId) removeReminderSnooze(p.snoozeId);
+  });
+  saveRemState();
+  renderReminderLog();
+  openMissedRemindersSheet(missed);
+  return missed.length;
+}
+function openMissedRemindersSheet(missed) {
+  const content = $("#sheetContent");
+  if (!content) return;
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", "Promemoria non inviati"));
+  content.appendChild(el("div", "gen-hint", "Mentre l'app era chiusa questi promemoria non sono partiti. Ecco cosa c'era:"));
+  const list = el("div", "rem-log-list");
+  missed.forEach(p => {
+    const row = el("div", "rem-log-row missed");
+    row.innerHTML = `<div class="rem-log-meta"><span class="rem-log-kind">Perso</span><span>${escapeHtml(fmtDateTime(p.when))}</span></div><div class="rem-log-title">${escapeHtml(p.title || "")}</div>${p.body ? `<div class="rem-log-body">${escapeHtml(p.body)}</div>` : ""}`;
+    list.appendChild(row);
+  });
+  content.appendChild(list);
+  content.appendChild(el("div", "gen-hint rem-ics-hint", "Per ricevere gli avvisi anche con l'app chiusa, esporta gli allenamenti nel calendario del telefono (.ics)."));
+  const actions = el("div", "sheet-actions");
+  const closeBtn = el("button", "btn-secondary", "Chiudi");
+  closeBtn.addEventListener("click", closeSheet);
+  const calBtn = el("button", "btn-primary", "Apri calendario");
+  calBtn.addEventListener("click", () => { closeSheet(); switchView("calendar"); });
+  actions.appendChild(closeBtn); actions.appendChild(calBtn);
+  content.appendChild(actions);
+  openSheet();
+}
+
+/* ---- notification actions: Apri, Segna fatto, Rinvia (1 ora, stasera, domani mattina) ----
+   A snooze is a single reminder: the rule and its settings stay untouched. */
+function reminderActionSnoozeTime(action, now) {
+  const settings = getReminderSettings();
+  if (action === "snooze1h") return now + 60 * 60 * 1000;
+  if (action === "snoozeEve") {
+    const eve = localMsAt(todayIso(), "20:00");
+    if (eve > now + 15 * 60 * 1000 && eve - now > 60 * 1000) return eve;
+    return now + 2 * 60 * 60 * 1000;
+  }
+  const morningTime = (settings.morning && settings.morning.time) || "07:00";
+  return localMsAt(addDaysIso(todayIso(), 1), morningTime);
+}
+function createReminderSnooze(action, data) {
+  ensureRemState();
+  const found = data && data.entryId ? findCalendarEntryById(data.entryId) : null;
+  if (!found) { toast("Allenamento non trovato in calendario."); return; }
+  if (found.entry.completed) { toast("Allenamento già completato."); return; }
+  const now = Date.now();
+  const settings = getReminderSettings();
+  let when = reminderActionSnoozeTime(action, now);
+  const adjusted = adjustForQuiet(when, now, settings.quiet);
+  if (adjusted === null) {
+    addReminderLog("skipped", (data && data.title) || "Promemoria", (data && data.body) || "", when);
+    saveRemState(); renderReminderLog();
+    toast("Ore di silenzio: promemoria saltato.");
+    return;
+  }
+  when = adjusted;
+  if (when <= now + 5000) when = now + 60000;
+  const title = (data && data.title) || (calEntryLabel(found.entry) + " ti aspetta");
+  const body = (data && data.body) || "";
+  remState.snoozes.push({ id: uid("snooze"), entryId: found.entry.id, when, title, body, createdAt: now });
+  addReminderLog("snooze", title, body, when);
+  saveRemState();
+  renderReminderLog();
+  toast("Promemoria rinviato: " + fmtDateTime(when), 3500);
+  rescheduleReminders(Date.now());
+}
+function handleReminderNotificationAction(action, data) {
+  data = data || {};
+  if (data.kind === "test") return;
+  const act = action || "open";
+  if (act === "done") {
+    const found = data.entryId ? findCalendarEntryById(data.entryId) : null;
+    if (!found) { toast("Allenamento non trovato in calendario."); return; }
+    if (found.entry.completed) { toast("Era già segnato come fatto."); return; }
+    found.entry.completed = true;
+    saveCalendar();
+    if (state.currentView === "calendar") renderCalendar();
+    addReminderLog("action", "Segnato fatto", calEntryLabel(found.entry) + " · " + fmtDate(found.dateStr), Date.now());
+    saveRemState(); renderReminderLog();
+    toast("Segnato come fatto: " + calEntryLabel(found.entry) + ".");
+    return;
+  }
+  if (act === "snooze1h" || act === "snoozeEve" || act === "snoozeMorning") { createReminderSnooze(act, data); return; }
+  openReminderTarget(data.entryId || "");
+}
+/* Tap on the notification: open the day's plan, or the calendar if the plan
+   is gone (deleted, archived or replaced by Cardio/Personalizzato/Rest). */
+function openReminderTarget(entryId) {
+  const found = entryId ? findCalendarEntryById(entryId) : null;
+  if (found && found.entry && found.entry.type === "plan") {
+    const plan = state.plans.find(p => p.id === found.entry.planId);
+    if (plan && !plan.archived) {
+      if (state.currentPlanId !== plan.id) {
+        state.currentPlanId = plan.id;
+        try { localStorage.setItem(K_LAST_PLAN, plan.id); } catch (e) {}
+        loadProgressForCurrentPlan();
+      }
+      switchView("workout");
+      renderDrawer();
+      const scroller = $("#view-workout"); if (scroller) scroller.scrollTop = 0;
+      return;
+    }
+  }
+  if (found && found.dateStr) {
+    const d = new Date(found.dateStr + "T00:00:00");
+    calState.year = d.getFullYear(); calState.month = d.getMonth();
+  }
+  switchView("calendar");
+}
+/* When the app is opened from a notification click (no tab was alive), the
+   service worker puts the action in the URL query. Handle it once, then
+   clean the URL. */
+function handleReminderUrlAction() {
+  let params = null;
+  try { params = new URLSearchParams(location.search || ""); } catch (e) { return; }
+  const act = params.get("rem_action");
+  if (!act) return;
+  const data = { entryId: params.get("rem_entry") || "", ruleId: "", kind: params.get("rem_kind") || "" };
+  try { history.replaceState(history.state, "", location.pathname + location.hash); } catch (e) {}
+  handleReminderNotificationAction(act, data);
+}
+
+/* ---- .ics export: the safety net without a server.
+   The file uses floating local times (no Z, no TZID) so 07:00 stays 07:00
+   on the phone and DST is handled by the phone calendar itself. Each event
+   carries VALARM alarms computed from the enabled reminder rules. ---- */
+function icsEscapeText(s) {
+  return String(s === undefined || s === null ? "" : s).replace(/\\/g, "\\\\").replace(/\r\n|\r|\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;");
+}
+function icsFoldLine(line) {
+  const enc = new TextEncoder();
+  const chars = Array.from(String(line));
+  let out = "", cur = "";
+  for (const ch of chars) {
+    if (enc.encode(cur + ch).length > 74) { out += cur + "\r\n "; cur = ch; }
+    else cur += ch;
+  }
+  return out + cur;
+}
+function icsPad2(n) { return String(n).padStart(2, "0"); }
+function icsUtcStamp(ms) { return new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z").replace(/[-:]/g, ""); }
+function icsLocalStamp(ms) { const d = new Date(ms); return "" + d.getFullYear() + icsPad2(d.getMonth() + 1) + icsPad2(d.getDate()) + "T" + icsPad2(d.getHours()) + icsPad2(d.getMinutes()) + "00"; }
+function icsDateStamp(iso) { return String(iso || "").replace(/-/g, ""); }
+function icsAlarmTrigger(eventStartMs, remindMs) {
+  const diffMin = Math.round((eventStartMs - remindMs) / 60000);
+  if (diffMin >= 0) return "-PT" + diffMin + "M";
+  return "PT" + Math.abs(diffMin) + "M";
+}
+function buildRemindersIcs() {
+  const settings = getReminderSettings();
+  const now = Date.now();
+  const today = todayIso();
+  const quiet = settings.quiet;
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//MyCalisthenicsApp//Promemoria allenamenti//IT", "CALSCALE:GREGORIAN", "METHOD:PUBLISH", "X-WR-CALNAME:" + icsEscapeText("MyCalisthenicsApp – Allenamenti")];
+  let events = 0, alarms = 0;
+  for (let off = 0; off < 56; off++) {
+    const ds = addDaysIso(today, off);
+    const entries = calendarEntriesFor(state.calendar[ds]).filter(isRemindableEntry);
+    entries.forEach(entry => {
+      const eid = reminderEntryId(entry, ds);
+      const hasTime = parseTimeMinutes(entry.time) !== null;
+      const eventStartMs = hasTime ? localMsAt(ds, entry.time) : localMsAt(ds, "00:00");
+      const ctx = reminderContextFor(entry, ds);
+      const alarmList = [];
+      const pushAlarm = (baseWhen, title, body) => {
+        let ms = adjustForQuiet(baseWhen, now, quiet);
+        if (ms === null) return;
+        if (ms < now - 60000) return;
+        alarmList.push({ ms, title, body });
+      };
+      if (settings.dayBefore.enabled) pushAlarm(localMsAt(addDaysIso(ds, -1), settings.dayBefore.time), renderReminderTemplate(REM_TEXT.dayBefore.title, ctx), renderReminderTemplate(REM_TEXT.dayBefore.body, ctx));
+      if (settings.morning.enabled) pushAlarm(localMsAt(ds, settings.morning.time), renderReminderTemplate(REM_TEXT.morning.title, ctx), renderReminderTemplate(REM_TEXT.morning.body, ctx));
+      const wd = weekdayIndexFromIso(ds);
+      settings.custom.forEach(rule => {
+        if (!rule.enabled || !rule.types.includes(entry.type) || !rule.weekdays.includes(wd)) return;
+        let base = null;
+        if (rule.when === "hours") { if (!hasTime) return; base = eventStartMs - rule.hours * 3600000; }
+        else base = localMsAt(addDaysIso(ds, -rule.days), rule.time);
+        pushAlarm(base, renderReminderTemplate(rule.title || REM_TEXT.custom.title, ctx), renderReminderTemplate(rule.body || "", ctx));
+      });
+      lines.push("BEGIN:VEVENT");
+      lines.push("UID:" + eid + "-" + icsDateStamp(ds) + "@mycalisthenicsapp");
+      lines.push("DTSTAMP:" + icsUtcStamp(now));
+      if (hasTime) {
+        lines.push("DTSTART:" + icsLocalStamp(eventStartMs));
+        lines.push("DTEND:" + icsLocalStamp(eventStartMs + 3600000));
+      } else {
+        lines.push("DTSTART;VALUE=DATE:" + icsDateStamp(ds));
+        lines.push("DTEND;VALUE=DATE:" + icsDateStamp(addDaysIso(ds, 1)));
+      }
+      lines.push("SUMMARY:" + icsEscapeText(calEntryLabel(entry)));
+      lines.push("DESCRIPTION:" + icsEscapeText((REM_TYPE_LABELS[entry.type] || "Allenamento") + (hasTime ? " · ore " + entry.time : "")));
+      alarmList.forEach(a => {
+        lines.push("BEGIN:VALARM");
+        lines.push("ACTION:DISPLAY");
+        lines.push("DESCRIPTION:" + icsEscapeText(a.title + (a.body ? ": " + a.body : "")));
+        lines.push("TRIGGER:" + icsAlarmTrigger(eventStartMs, a.ms));
+        lines.push("END:VALARM");
+        alarms++;
+      });
+      lines.push("END:VEVENT");
+      events++;
+    });
+  }
+  lines.push("END:VCALENDAR");
+  return { text: lines.map(icsFoldLine).join("\r\n") + "\r\n", events, alarms };
+}
+function exportRemindersIcs() {
+  const ics = buildRemindersIcs();
+  if (!ics.events) { toast("Nessun allenamento futuro da esportare."); return; }
+  const blob = new Blob([ics.text], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "mycalisthenicsapp-allenamenti-" + todayIso() + ".ics";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  toast("Esportati " + ics.events + (ics.events === 1 ? " allenamento" : " allenamenti") + " con " + ics.alarms + (ics.alarms === 1 ? " allarme" : " allarmi") + ".", 3500);
+}
+
+/* ---- test notification: one now, one after 10 seconds ----
+   Honest limit: if the app is closed or the phone suspends it before the
+   second one, the 10 s notification does not arrive. That is exactly what
+   the test lets the user check on their own device. */
+async function sendReminderTest() {
+  if (!reminderSupported()) { toast("Questo browser non supporta le notifiche: usa l'export .ics."); return; }
+  let perm = getNotificationPermission();
+  if (perm === "default") perm = await requestReminderPermission();
+  if (perm !== "granted") {
+    renderReminderUI();
+    toast(perm === "denied" ? "Notifiche bloccate dal browser: abilita il permesso dalle impostazioni del sito." : "Permesso non concesso.");
+    return;
+  }
+  ensureRemState();
+  const now = Date.now();
+  const first = { key: "test|1|" + now, kind: "test", title: "Notifica di prova (1 di 2)", body: "Funziona! La seconda arriva tra 10 secondi.", tag: "mca-rem-test-1", entryId: "", ruleId: "test", when: now };
+  addReminderLog("test", first.title, first.body, now);
+  saveRemState(); renderReminderLog();
+  showReminderSystemNotification(first);
+  toast("Notifica di prova inviata. La seconda arriva tra 10 secondi.", 3500);
+  if (remTestTimer) clearTimeout(remTestTimer);
+  remTestTimer = setTimeout(() => {
+    remTestTimer = null;
+    if (!reminderSupported() || getNotificationPermission() !== "granted") return;
+    const t2 = Date.now();
+    const second = { key: "test|2|" + t2, kind: "test", title: "Notifica di prova (2 di 2)", body: "Dopo 10 secondi: se la vedi, il tuo telefono consegna le notifiche anche in background.", tag: "mca-rem-test-2", entryId: "", ruleId: "test", when: t2 };
+    addReminderLog("test", second.title, second.body, t2);
+    saveRemState(); renderReminderLog();
+    showReminderSystemNotification(second);
+  }, 10000);
+}
+
+/* ---- Settings UI ---- */
+const REM_LOG_KIND_LABEL = { planned: "Programmato", sent: "Inviato", missed: "Perso", snooze: "Rinviato", skipped: "Saltato", test: "Prova", action: "Azione" };
+function reminderRuleSummary(rule) {
+  const when = rule.when === "hours"
+    ? rule.hours + (rule.hours === 1 ? " ora prima" : " ore prima") + " (se la voce ha un orario)"
+    : (rule.days === 0 ? "Il giorno stesso" : rule.days === 1 ? "1 giorno prima" : rule.days + " giorni prima") + " alle " + rule.time;
+  const days = rule.weekdays.length >= 7 ? "tutti i giorni" : (rule.weekdays.length ? rule.weekdays.map(i => REM_WEEKDAY_SHORT[i]).join(", ") : "nessun giorno");
+  const types = rule.types.length ? rule.types.map(t => REM_TYPE_LABELS[t] || t).join(", ") : "nessun tipo";
+  return when + " · " + days + " · " + types;
+}
+function renderReminderUI() {
+  const settings = getReminderSettings();
+  const supported = reminderSupported();
+  const perm = getNotificationPermission();
+  const active = reminderActive();
+  const badge = $("#remAccStatus");
+  if (badge) {
+    badge.textContent = !supported ? "Non supportato" : (perm === "denied" ? "Permesso negato" : (active ? "Attivi" : "Spenti"));
+    badge.className = "rem-acc-status" + ((!supported || perm === "denied") ? " warn" : (active ? " on" : ""));
+  }
+  const pill = $("#remPermPill"), permText = $("#remPermText");
+  if (pill) {
+    pill.textContent = !supported ? "Non supportato" : perm === "granted" ? "Concesso" : perm === "denied" ? "Negato" : "Non richiesto";
+    pill.className = "rem-pill" + (perm === "granted" ? " granted" : (perm === "denied" ? " denied" : ""));
+  }
+  if (permText) {
+    permText.textContent = !supported
+      ? "Questo browser non supporta le notifiche."
+      : perm === "granted" ? "Permesso concesso: il browser può mostrare le notifiche dell'app."
+      : perm === "denied" ? "Permesso negato: il browser blocca le notifiche di questo sito."
+      : "Permesso non richiesto: si chiede solo quando tocchi tu.";
+  }
+  const permBtn = $("#remPermBtn");
+  if (permBtn) permBtn.classList.toggle("hidden", !(supported && perm === "default"));
+  const platHint = $("#remPlatformHint");
+  if (platHint) {
+    let hint = "";
+    if (!supported) hint = "Questo browser non supporta le notifiche. Puoi comunque usare l'esportazione .ics qui sotto: è il calendario del telefono a inviare gli avvisi.";
+    else if (reminderIsIOS()) hint = reminderIsStandalone()
+      ? "Su iPhone e iPad le notifiche funzionano con l'app aggiunta alla schermata Home e il permesso concesso. La consegna ad app chiusa non è garantita: per sicurezza usa l'export .ics."
+      : "Su iPhone e iPad le notifiche web funzionano solo con l'app aggiunta alla schermata Home (Safari → Condividi → Aggiungi alla schermata Home), da iOS 16.4, con permesso concesso. In alternativa esporta gli allenamenti nel calendario (.ics).";
+    platHint.textContent = hint;
+    platHint.classList.toggle("hidden", !hint);
+  }
+  const denied = $("#remDeniedHint");
+  if (denied) {
+    const show = supported && perm === "denied";
+    denied.classList.toggle("hidden", !show);
+    if (show) denied.innerHTML = "<strong>Come riattivare le notifiche:</strong> tocca l'icona accanto all'indirizzo (lucchetto o impostazioni del sito) → Notifiche → Consenti. Su iPhone: Impostazioni → Notifiche → MyCalisthenicsApp → Consenti. In alternativa puoi usare l'esportazione .ics nel calendario del telefono.";
+  }
+  const master = $("#remEnabledToggle");
+  if (master) { master.classList.toggle("on", active); master.setAttribute("aria-checked", active ? "true" : "false"); }
+  const setToggle = (id, on) => { const b = document.getElementById(id); if (!b) return; b.classList.toggle("on", !!on); b.setAttribute("aria-checked", on ? "true" : "false"); };
+  const setTime = (id, val) => { const i = document.getElementById(id); if (i && i.value !== val) i.value = val; };
+  setToggle("remDayBeforeToggle", settings.dayBefore.enabled);
+  setToggle("remMorningToggle", settings.morning.enabled);
+  setToggle("remQuietToggle", settings.quiet.enabled);
+  setToggle("remRecoveryToggle", settings.recovery.enabled);
+  setTime("remDayBeforeTime", settings.dayBefore.time);
+  setTime("remMorningTime", settings.morning.time);
+  setTime("remQuietStart", settings.quiet.start);
+  setTime("remQuietEnd", settings.quiet.end);
+  setTime("remRecoveryTime", settings.recovery.time);
+  const qm = $("#remQuietMode"); if (qm && qm.value !== settings.quiet.mode) qm.value = settings.quiet.mode;
+  renderReminderCustomList();
+  renderReminderLog();
+}
+function renderReminderCustomList() {
+  const wrap = $("#remCustomList");
+  if (!wrap) return;
+  const settings = getReminderSettings();
+  wrap.innerHTML = "";
+  if (!settings.custom.length) { wrap.appendChild(el("div", "rem-rule-empty", "Nessun promemoria personalizzato. I due predefiniti qui sopra sono già pronti.")); return; }
+  settings.custom.forEach(rule => {
+    const row = el("div", "card-row rem-rule-card");
+    row.innerHTML = `<div class="r-info"><div class="r-title">${escapeHtml(rule.name)}</div><div class="r-sub">${escapeHtml(reminderRuleSummary(rule))}</div></div>`;
+    const actions = el("div", "r-actions");
+    const toggle = el("button", "toggle-switch" + (rule.enabled ? " on" : ""));
+    toggle.type = "button"; toggle.setAttribute("role", "switch"); toggle.setAttribute("aria-checked", rule.enabled ? "true" : "false"); toggle.setAttribute("aria-label", "Attiva " + rule.name);
+    toggle.addEventListener("click", () => { rule.enabled = !rule.enabled; afterReminderSettingsChange(); });
+    const editBtn = el("button", "icon-mini", "✎"); editBtn.title = "Modifica promemoria"; editBtn.setAttribute("aria-label", "Modifica promemoria");
+    editBtn.addEventListener("click", () => openReminderRuleForm(rule.id));
+    const delBtn = el("button", "icon-mini danger", "🗑"); delBtn.title = "Elimina promemoria"; delBtn.setAttribute("aria-label", "Elimina promemoria");
+    delBtn.addEventListener("click", () => { settings.custom = settings.custom.filter(r => r.id !== rule.id); afterReminderSettingsChange(); toast("Promemoria eliminato."); });
+    actions.appendChild(toggle); actions.appendChild(editBtn); actions.appendChild(delBtn);
+    row.appendChild(actions);
+    wrap.appendChild(row);
+  });
+}
+function renderReminderLog() {
+  const wrap = $("#remLogList");
+  if (!wrap) return;
+  ensureRemState();
+  wrap.innerHTML = "";
+  const log = (remState.log || []).slice(0, 20);
+  if (!log.length) { wrap.appendChild(el("div", "rem-log-empty", "Nessun promemoria registrato.")); return; }
+  log.forEach(entry => {
+    const row = el("div", "rem-log-row " + (entry.kind || ""));
+    row.innerHTML = `<div class="rem-log-meta"><span class="rem-log-kind">${escapeHtml(REM_LOG_KIND_LABEL[entry.kind] || entry.kind || "")}</span><span>${escapeHtml(fmtDateTime(entry.when || entry.at))}</span></div><div class="rem-log-title">${escapeHtml(entry.title || "")}</div>${entry.body ? `<div class="rem-log-body">${escapeHtml(entry.body)}</div>` : ""}`;
+    wrap.appendChild(row);
+  });
+}
+
+/* ---- custom reminder editor (bottom sheet) ----
+   Live preview uses the next real calendar entry; if the calendar has no
+   upcoming workout it falls back to sample values and says so. */
+function reminderVariableListHtml() {
+  return REM_VARIABLES.map(([token, desc]) => `<div class="rem-var"><code data-var="${escapeHtml(token)}">${escapeHtml(token)}</code><span>${escapeHtml(desc)}</span></div>`).join("");
+}
+function findNextRemindableEntry() {
+  const today = todayIso();
+  for (let off = 0; off < 60; off++) {
+    const ds = addDaysIso(today, off);
+    const list = calendarEntriesFor(state.calendar[ds]).filter(isRemindableEntry);
+    if (list.length) return { ds, entry: list[0] };
+  }
+  return null;
+}
+function reminderSampleContext() {
+  const plan = state.plans.find(p => p && !p.archived) || null;
+  const ds = todayIso();
+  const entry = { id: "sample", type: "plan", planId: plan ? plan.id : "", time: "" };
+  const ctx = reminderContextFor(entry, ds);
+  if (!plan) { ctx.scheda = "Scheda di esempio"; ctx.esercizi = "6"; ctx.serie = "18"; }
+  return ctx;
+}
+function openReminderRuleForm(ruleId) {
+  const settings = getReminderSettings();
+  const existing = ruleId ? settings.custom.find(r => r.id === ruleId) : null;
+  const draft = existing ? JSON.parse(JSON.stringify(existing)) : {
+    id: uid("rule"), name: "", enabled: true, when: "days", days: 1, time: "18:00", hours: 2,
+    weekdays: [0, 1, 2, 3, 4, 5, 6], types: ["plan", "cardio", "custom"], title: REM_TEXT.custom.title, body: REM_TEXT.custom.body
+  };
+  const selectedDays = new Set(draft.weekdays);
+  const selectedTypes = new Set(draft.types);
+
+  const content = $("#sheetContent");
+  content.innerHTML = "";
+  content.appendChild(el("h3", "", existing ? "Modifica promemoria" : "Nuovo promemoria"));
+
+  const nameF = el("div", "field", '<label for="remRuleName">Nome</label>');
+  const nameI = el("input"); nameI.type = "text"; nameI.id = "remRuleName"; nameI.placeholder = "Es. Promemoria pre-serata"; nameI.value = draft.name || "";
+  nameF.appendChild(nameI); content.appendChild(nameF);
+
+  const whenF = el("div", "field", '<label for="remRuleWhen">Momento</label>');
+  const whenI = el("select"); whenI.id = "remRuleWhen";
+  [["days", "Giorni prima, a un'ora fissa"], ["hours", "Ore prima (se la voce ha un orario)"]].forEach(([v, l]) => { const o = document.createElement("option"); o.value = v; o.textContent = l; whenI.appendChild(o); });
+  whenI.value = draft.when; whenF.appendChild(whenI); content.appendChild(whenF);
+
+  const daysRow = el("div", "field-row");
+  const daysF = el("div", "field", '<label for="remRuleDays">Giorni prima</label>');
+  const daysI = el("input"); daysI.type = "number"; daysI.id = "remRuleDays"; daysI.min = "0"; daysI.max = "14"; daysI.inputMode = "numeric"; daysI.value = String(draft.days);
+  daysF.appendChild(daysI); daysRow.appendChild(daysF);
+  const timeF = el("div", "field", '<label for="remRuleTime">Ora</label>');
+  const timeI = el("input"); timeI.type = "time"; timeI.id = "remRuleTime"; timeI.value = draft.time;
+  timeF.appendChild(timeI); daysRow.appendChild(timeF);
+  content.appendChild(daysRow);
+
+  const hoursF = el("div", "field", '<label for="remRuleHours">Ore prima</label>');
+  const hoursI = el("input"); hoursI.type = "number"; hoursI.id = "remRuleHours"; hoursI.min = "1"; hoursI.max = "48"; hoursI.inputMode = "numeric"; hoursI.value = String(draft.hours);
+  hoursF.appendChild(hoursI);
+  hoursF.appendChild(el("div", "gen-hint", "Si applica solo alle voci di calendario con un orario; per le altre questa regola non parte."));
+  content.appendChild(hoursF);
+
+  const daysChipsF = el("div", "field", "<label>Giorni della settimana</label>");
+  const chipsWrap = el("div", "cal-rec-days");
+  REM_WEEKDAY_SHORT.forEach((label, idx) => {
+    const chip = el("button", "day-chip" + (selectedDays.has(idx) ? " active" : ""), label);
+    chip.type = "button"; chip.setAttribute("aria-pressed", selectedDays.has(idx) ? "true" : "false");
+    chip.addEventListener("click", () => { if (selectedDays.has(idx)) selectedDays.delete(idx); else selectedDays.add(idx); chip.classList.toggle("active", selectedDays.has(idx)); chip.setAttribute("aria-pressed", selectedDays.has(idx) ? "true" : "false"); });
+    chipsWrap.appendChild(chip);
+  });
+  daysChipsF.appendChild(chipsWrap); content.appendChild(daysChipsF);
+
+  const typesF = el("div", "field", "<label>Tipi inclusi</label>");
+  const typesWrap = el("div", "rem-type-chips");
+  REM_TYPES.forEach(t => {
+    const chip = el("button", "rem-type-chip" + (selectedTypes.has(t) ? " active" : ""), REM_TYPE_LABELS[t]);
+    chip.type = "button"; chip.setAttribute("aria-pressed", selectedTypes.has(t) ? "true" : "false");
+    chip.addEventListener("click", () => { if (selectedTypes.has(t)) selectedTypes.delete(t); else selectedTypes.add(t); chip.classList.toggle("active", selectedTypes.has(t)); chip.setAttribute("aria-pressed", selectedTypes.has(t) ? "true" : "false"); });
+    typesWrap.appendChild(chip);
+  });
+  typesF.appendChild(typesWrap);
+  typesF.appendChild(el("div", "gen-hint", "Rest day e voci già completate non generano mai promemoria."));
+  content.appendChild(typesF);
+
+  const titleF = el("div", "field", '<label for="remRuleTitle">Titolo</label>');
+  const titleI = el("input"); titleI.type = "text"; titleI.id = "remRuleTitle"; titleI.maxLength = 120; titleI.value = draft.title || "";
+  titleF.appendChild(titleI); content.appendChild(titleF);
+
+  const bodyF = el("div", "field", '<label for="remRuleBody">Testo</label>');
+  const bodyI = el("textarea"); bodyI.id = "remRuleBody"; bodyI.rows = 3; bodyI.maxLength = 400; bodyI.value = draft.body || "";
+  bodyF.appendChild(bodyI); content.appendChild(bodyF);
+
+  content.appendChild(el("div", "subblock-header", "<span>VARIABILI DISPONIBILI</span>"));
+  const varsWrap = el("div", "rem-vars");
+  varsWrap.innerHTML = reminderVariableListHtml();
+  content.appendChild(varsWrap);
+  content.appendChild(el("div", "gen-hint", "Tocca una variabile per inserirla nel campo attivo. Niente dati del diario: la notifica si legge sulla schermata di blocco."));
+
+  const prevWrap = el("div", "rem-preview");
+  prevWrap.innerHTML = '<div class="rem-preview-title" id="remRulePrevTitle"></div><div class="rem-preview-body" id="remRulePrevBody"></div><div class="rem-preview-hint" id="remRulePrevHint"></div>';
+  content.appendChild(prevWrap);
+
+  let lastFocused = titleI;
+  nameI.addEventListener("focus", () => { lastFocused = nameI; });
+  titleI.addEventListener("focus", () => { lastFocused = titleI; });
+  bodyI.addEventListener("focus", () => { lastFocused = bodyI; });
+
+  function updatePreview() {
+    const next = findNextRemindableEntry();
+    const ctx = next ? reminderContextFor(next.entry, next.ds) : reminderSampleContext();
+    const titleTpl = titleI.value.trim() || REM_TEXT.custom.title;
+    const bodyTpl = bodyI.value;
+    const tEl = document.getElementById("remRulePrevTitle"), bEl = document.getElementById("remRulePrevBody"), hEl = document.getElementById("remRulePrevHint");
+    if (tEl) tEl.textContent = renderReminderTemplate(titleTpl, ctx) || "(senza titolo)";
+    if (bEl) bEl.textContent = renderReminderTemplate(bodyTpl, ctx);
+    if (hEl) hEl.textContent = next ? "Anteprima con il prossimo allenamento in calendario: " + calEntryLabel(next.entry) + " · " + fmtDate(next.ds) : "Nessun allenamento in calendario: anteprima con dati di esempio.";
+  }
+  function syncWhen() {
+    const isHours = whenI.value === "hours";
+    daysRow.classList.toggle("hidden", isHours);
+    hoursF.classList.toggle("hidden", !isHours);
+  }
+  whenI.addEventListener("change", syncWhen);
+  [nameI, daysI, timeI, hoursI, titleI, bodyI].forEach(inp => inp.addEventListener("input", updatePreview));
+  varsWrap.addEventListener("click", (e) => {
+    const code = e.target && e.target.closest ? e.target.closest("code[data-var]") : null;
+    if (!code) return;
+    const token = code.getAttribute("data-var") || "";
+    const target = lastFocused || bodyI;
+    const start = typeof target.selectionStart === "number" ? target.selectionStart : target.value.length;
+    const end = typeof target.selectionEnd === "number" ? target.selectionEnd : target.value.length;
+    target.value = target.value.slice(0, start) + token + target.value.slice(end);
+    try { target.focus(); target.setSelectionRange(start + token.length, start + token.length); } catch (err) {}
+    updatePreview();
+  });
+  syncWhen();
+  updatePreview();
+
+  const actions = el("div", "sheet-actions");
+  const cancelBtn = el("button", "btn-secondary", "Annulla");
+  cancelBtn.addEventListener("click", closeSheet);
+  const saveBtn = el("button", "btn-primary", "Salva");
+  saveBtn.addEventListener("click", () => {
+    if (!selectedDays.size) { toast("Scegli almeno un giorno della settimana."); return; }
+    if (!selectedTypes.size) { toast("Scegli almeno un tipo di allenamento."); return; }
+    const when = whenI.value === "hours" ? "hours" : "days";
+    const days = Math.max(0, Math.min(14, parseInt(daysI.value, 10) || 0));
+    const hours = Math.max(1, Math.min(48, parseInt(hoursI.value, 10) || 1));
+    const time = sanitizeRemTime(timeI.value, "18:00");
+    const rule = {
+      id: draft.id,
+      name: nameI.value.trim() || "Promemoria",
+      enabled: draft.enabled !== false,
+      when, days, time, hours,
+      weekdays: Array.from(selectedDays).sort((a, b) => a - b),
+      types: REM_TYPES.filter(t => selectedTypes.has(t)),
+      title: titleI.value.trim() || REM_TEXT.custom.title,
+      body: bodyI.value.trim() || REM_TEXT.custom.body
+    };
+    const s = getReminderSettings();
+    const idx = s.custom.findIndex(r => r.id === rule.id);
+    if (idx >= 0) s.custom[idx] = rule; else s.custom.push(rule);
+    afterReminderSettingsChange();
+    closeSheet();
+    toast(existing ? "Promemoria aggiornato." : "Promemoria aggiunto.");
+  });
+  actions.appendChild(cancelBtn); actions.appendChild(saveBtn);
+  content.appendChild(actions);
+  openSheet();
+}
+
+/* ---- wiring, master switch, ticker & init ---- */
+async function onRemMasterToggle() {
+  const settings = getReminderSettings();
+  if (reminderActive()) {
+    settings.enabled = false;
+    afterReminderSettingsChange();
+    toast("Promemoria disattivati.");
+    return;
+  }
+  if (!reminderSupported()) { toast("Questo browser non supporta le notifiche: usa l'export .ics."); renderReminderUI(); return; }
+  const perm = await requestReminderPermission();
+  if (perm === "granted") {
+    settings.enabled = true;
+    afterReminderSettingsChange();
+    toast("Promemoria attivati.");
+  } else {
+    settings.enabled = false;
+    afterReminderSettingsChange();
+    toast(perm === "denied" ? "Permesso negato: le notifiche restano spente. Segui le istruzioni qui sopra o usa l'export .ics." : "Permesso non concesso: i promemoria restano spenti.");
+  }
+}
+function afterReminderSettingsChange() {
+  saveReminderSettings();
+  rescheduleReminders(Date.now());
+  renderReminderUI();
+}
+function wireReminders() {
+  if (remListenersBound) return;
+  remListenersBound = true;
+  const bind = (id, ev, fn) => { const node = document.getElementById(id); if (node) node.addEventListener(ev, fn); };
+  bind("remEnabledToggle", "click", onRemMasterToggle);
+  bind("remPermBtn", "click", () => {
+    requestReminderPermission().then((perm) => {
+      renderReminderUI();
+      if (perm === "granted") {
+        if (getReminderSettings().enabled) { afterReminderSettingsChange(); toast("Permesso concesso: promemoria attivi."); }
+        else toast("Permesso concesso. Ora puoi attivare i promemoria.");
+      } else if (perm === "denied") toast("Permesso negato: il browser ha bloccato le notifiche.");
+      else toast("Permesso non concesso: i promemoria restano spenti.");
+    });
+  });
+  bind("remDayBeforeToggle", "click", () => { const s = getReminderSettings(); s.dayBefore.enabled = !s.dayBefore.enabled; afterReminderSettingsChange(); });
+  bind("remMorningToggle", "click", () => { const s = getReminderSettings(); s.morning.enabled = !s.morning.enabled; afterReminderSettingsChange(); });
+  bind("remDayBeforeTime", "change", (e) => { const s = getReminderSettings(); s.dayBefore.time = sanitizeRemTime(e.target.value, s.dayBefore.time); afterReminderSettingsChange(); });
+  bind("remMorningTime", "change", (e) => { const s = getReminderSettings(); s.morning.time = sanitizeRemTime(e.target.value, s.morning.time); afterReminderSettingsChange(); });
+  bind("remQuietToggle", "click", () => { const s = getReminderSettings(); s.quiet.enabled = !s.quiet.enabled; afterReminderSettingsChange(); });
+  bind("remQuietStart", "change", (e) => { const s = getReminderSettings(); s.quiet.start = sanitizeRemTime(e.target.value, s.quiet.start); afterReminderSettingsChange(); });
+  bind("remQuietEnd", "change", (e) => { const s = getReminderSettings(); s.quiet.end = sanitizeRemTime(e.target.value, s.quiet.end); afterReminderSettingsChange(); });
+  bind("remQuietMode", "change", (e) => { const s = getReminderSettings(); s.quiet.mode = ["advance", "delay", "skip"].includes(e.target.value) ? e.target.value : "delay"; afterReminderSettingsChange(); });
+  bind("remRecoveryToggle", "click", () => { const s = getReminderSettings(); s.recovery.enabled = !s.recovery.enabled; afterReminderSettingsChange(); });
+  bind("remRecoveryTime", "change", (e) => { const s = getReminderSettings(); s.recovery.time = sanitizeRemTime(e.target.value, s.recovery.time); afterReminderSettingsChange(); });
+  bind("btnAddCustomReminder", "click", () => openReminderRuleForm(null));
+  bind("btnRemTest", "click", sendReminderTest);
+  bind("btnRemExportIcs", "click", exportRemindersIcs);
+  bind("btnRemClearLog", "click", () => { ensureRemState(); remState.log = []; saveRemState(); renderReminderLog(); toast("Registro svuotato."); });
+  if (navigator.serviceWorker && typeof navigator.serviceWorker.addEventListener === "function") {
+    navigator.serviceWorker.addEventListener("message", (ev) => {
+      const d = ev.data;
+      if (d && d.type === "mca-reminder-action") handleReminderNotificationAction(d.action, d.data || {});
+    });
+  }
+  renderReminderUI();
+}
+function bindReminderTickerListeners() {
+  if (remTickerBound) return;
+  remTickerBound = true;
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || !remEngineReady) return;
+    renderReminderUI();
+    rescheduleReminders(Date.now());
+  });
+  window.addEventListener("focus", () => { if (remEngineReady) { renderReminderUI(); rescheduleReminders(Date.now()); } });
+  window.addEventListener("online", () => { if (remEngineReady) rescheduleReminders(Date.now()); });
+}
+function initReminderEngine() {
+  ensureRemState();
+  bindReminderTickerListeners();
+  handleMissedRemindersOnOpen();
+  remEngineReady = true;
+  rescheduleReminders(Date.now());
+  handleReminderUrlAction();
+}
+function onCalendarChangedForReminders() {
+  if (!remEngineReady) return;
+  rescheduleReminders(Date.now());
+}
+
+/* Nickname field in Settings (before Aspetto): saved as you type, the
+   reminder plan is rebuilt so pending reminders already carry the name. */
+function wireNickname() {
+  const input = $("#nicknameInput");
+  if (!input) return;
+  input.value = getNickname();
+  let saveTimer = null;
+  const apply = (normalize) => {
+    const n = setNickname(input.value);
+    if (normalize) input.value = n;
+    if (remEngineReady) rescheduleReminders(Date.now());
+    renderReminderUI();
+  };
+  input.addEventListener("input", () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => apply(false), 350); });
+  input.addEventListener("blur", () => { clearTimeout(saveTimer); apply(true); });
+  input.addEventListener("change", () => { clearTimeout(saveTimer); apply(true); });
+}
+
+/* =========================================================
    WIRING & INIT
    ========================================================= */
 function wireGlobal() {
@@ -5022,7 +6693,6 @@ function wireGlobal() {
   });
   document.querySelectorAll(".nav-tab").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.view)));
   document.querySelectorAll(".subview-tab").forEach(btn => btn.addEventListener("click", () => switchView(btn.dataset.subview)));
-  document.querySelectorAll(".theme-option").forEach(btn => btn.addEventListener("click", () => setTheme(btn.dataset.themeOption)));
   const drawerClose = $("#drawerCloseBtn");
   if (drawerClose) drawerClose.addEventListener("click", closeDrawer);
   document.addEventListener("keydown", (e) => {
@@ -5122,7 +6792,8 @@ function getSettingsSnapshot() {
     notifyRest: getNotifyWantedSetting(),
     stopwatchBeep: parseInt(localStorage.getItem(K_STOPWATCH_BEEP) || "0", 10) || 0,
     restSound: getRestSoundSetting(),
-    restVibration: getRestVibrationSetting()
+    restVibration: getRestVibrationSetting(),
+    nickname: getNickname()
   };
 }
 function buildBackupPayload() {
@@ -5139,10 +6810,12 @@ function buildBackupPayload() {
     maxLifts: state.maxLifts,
     maxLiftOrder: state.maxLiftOrder,
     planGroupOrder: state.planGroupOrder,
+    weeklySchedule: state.weeklySchedule,
     progress: getProgressSnapshot(),
     exerciseHistory: state.exerciseHistory,
     sessions: state.sessions,
     settings: getSettingsSnapshot(),
+    reminderSettings: getReminderSettings(),
     lastPlanId: state.currentPlanId
   };
 }
@@ -5633,6 +7306,7 @@ function countBackupSettings(settings) {
   if (settings.stopwatchBeep !== undefined && settings.stopwatchBeep !== null && !isNaN(parseInt(settings.stopwatchBeep, 10))) n++;
   if (settings.restSound !== undefined) n++;
   if (settings.restVibration !== undefined) n++;
+  if (typeof settings.nickname === "string" && settings.nickname.trim()) n++;
   return n;
 }
 function previewSettingsApply(settings) {
@@ -5646,6 +7320,7 @@ function previewSettingsApply(settings) {
   }
   if (settings.restSound !== undefined && localStorage.getItem(K_REST_SOUND) === null) n++;
   if (settings.restVibration !== undefined && localStorage.getItem(K_REST_VIBRATION) === null) n++;
+  if (typeof settings.nickname === "string" && settings.nickname.trim() && !getNickname()) n++;
   return n;
 }
 function applySettings(settings) {
@@ -5672,6 +7347,12 @@ function applySettings(settings) {
   }
   if (settings.restVibration !== undefined && localStorage.getItem(K_REST_VIBRATION) === null) {
     localStorage.setItem(K_REST_VIBRATION, truthySetting(settings.restVibration) ? "1" : "0"); n++;
+  }
+  if (typeof settings.nickname === "string" && settings.nickname.trim() && !getNickname()) {
+    setNickname(settings.nickname);
+    const nickInput = document.getElementById("nicknameInput");
+    if (nickInput) nickInput.value = getNickname();
+    n++;
   }
   return n;
 }
@@ -5708,20 +7389,89 @@ function isUntouchedSeedPlan(p) {
 function isFreshTarget() {
   if (state.goals.length || state.journal.length || state.techNotes.length || state.maxLifts.length || state.maxLiftOrder.length) return false;
   if (Object.keys(state.calendar).some(ds => calendarEntriesFor(state.calendar[ds]).length)) return false;
+  if (Object.keys(sanitizeWeeklySchedule(state.weeklySchedule).days).length) return false;
   if (Object.keys(getProgressSnapshot()).length) return false;
   if (Object.keys(state.exerciseHistory || {}).length) return false;
   if ((state.sessions || []).length) return false;
   if (localStorage.getItem(K_AUTO_REST) !== null || localStorage.getItem(K_NOTIFY) !== null || localStorage.getItem(K_STOPWATCH_BEEP) !== null) return false;
   if (localStorage.getItem(K_REST_SOUND) !== null || localStorage.getItem(K_REST_VIBRATION) !== null) return false;
+  if (localStorage.getItem(K_REM_SETTINGS) !== null || localStorage.getItem(K_REM_STATE) !== null) return false;
   if (state.plans.length === 0) return true;
   if (state.plans.length !== 1 || !isUntouchedSeedPlan(state.plans[0])) return false;
   if (state.planGroupOrder.length && !(state.planGroupOrder.length === 1 && state.planGroupOrder[0] === "Skills")) return false;
   return true;
 }
 
+/* Reminder settings in backup/import.
+   - Restore mode (fresh device): the backup settings replace the default ones.
+   - Merge mode: if this device never touched reminders, the backup settings are
+     applied. If this device already has different reminder settings, they win
+     (conflict resolved in favour of the device); only new custom rules that do
+     not exist yet are added. The preview says so. */
+function reminderRuleSig(r) { return JSON.stringify([r.name, r.enabled, r.when, r.days, r.time, r.hours, r.weekdays, r.types, r.title, r.body]); }
+function reminderSettingsCompareKey(s) {
+  const n = sanitizeReminderSettings(s);
+  return JSON.stringify({ enabled: n.enabled, dayBefore: n.dayBefore, morning: n.morning, quiet: n.quiet, recovery: n.recovery, custom: n.custom.slice().sort((a, b) => String(a.id).localeCompare(String(b.id))) });
+}
+function reminderNewCustomRules(local, inc) {
+  const ids = new Set(local.custom.map(r => r.id));
+  const sigs = new Set(local.custom.map(reminderRuleSig));
+  const out = [];
+  inc.custom.forEach(r => { if (ids.has(r.id) || sigs.has(reminderRuleSig(r))) return; ids.add(r.id); sigs.add(reminderRuleSig(r)); out.push(r); });
+  return out;
+}
+function previewReminderSettings(incoming, restoreMode) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return { count: 0, conflict: false, note: "" };
+  const inc = sanitizeReminderSettings(incoming);
+  if (restoreMode) return { count: 1, conflict: false, note: "" };
+  let rawLocal = null;
+  try { rawLocal = localStorage.getItem(K_REM_SETTINGS); } catch (e) {}
+  if (rawLocal === null) return { count: 1, conflict: false, note: "" };
+  let localRaw = null;
+  try { localRaw = JSON.parse(rawLocal); } catch (e) { localRaw = null; }
+  const local = sanitizeReminderSettings(localRaw);
+  if (reminderSettingsCompareKey(local) === reminderSettingsCompareKey(inc)) return { count: 0, conflict: false, note: "" };
+  const add = reminderNewCustomRules(local, inc).length;
+  const note = add
+    ? "Promemoria: questo backup ha impostazioni diverse. Restano quelle di questo dispositivo; aggiungo " + add + (add === 1 ? " regola personalizzata nuova." : " regole personalizzate nuove.")
+    : "Promemoria: questo backup ha impostazioni diverse. Restano quelle di questo dispositivo.";
+  return { count: add, conflict: true, note };
+}
+function applyReminderSettingsImport(incoming, restoreMode) {
+  if (!incoming || typeof incoming !== "object" || Array.isArray(incoming)) return { count: 0, conflict: false };
+  if (restoreMode) {
+    remSettingsCache = sanitizeReminderSettings(incoming);
+    try { localStorage.setItem(K_REM_SETTINGS, JSON.stringify(remSettingsCache)); } catch (e) {}
+    try { localStorage.removeItem(K_REM_STATE); } catch (e) {}
+    remState = null;
+    return { count: 1, conflict: false };
+  }
+  let rawLocal = null;
+  try { rawLocal = localStorage.getItem(K_REM_SETTINGS); } catch (e) {}
+  const inc = sanitizeReminderSettings(incoming);
+  if (rawLocal === null) {
+    remSettingsCache = inc;
+    try { localStorage.setItem(K_REM_SETTINGS, JSON.stringify(inc)); } catch (e) {}
+    return { count: 1, conflict: false };
+  }
+  let localRaw = null;
+  try { localRaw = JSON.parse(rawLocal); } catch (e) { localRaw = null; }
+  const local = sanitizeReminderSettings(localRaw);
+  if (reminderSettingsCompareKey(local) === reminderSettingsCompareKey(inc)) return { count: 0, conflict: false };
+  const add = reminderNewCustomRules(local, inc);
+  if (add.length) {
+    local.custom = local.custom.concat(add);
+    remSettingsCache = local;
+    try { localStorage.setItem(K_REM_SETTINGS, JSON.stringify(local)); } catch (e) {}
+  }
+  return { count: add.length, conflict: true };
+}
+
 function buildImportPreview(data) {
   const restoreMode = isFreshTarget();
-  const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0 };
+  const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, weekly: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0, reminders: 0 };
+  let reminderNote = "";
+  let reminderConflict = false;
   if (restoreMode) {
     counts.plans = Array.isArray(data.plans) ? data.plans.filter(p => p && typeof p === "object").length : 0;
     counts.goals = Array.isArray(data.goals) ? data.goals.filter(g => g && typeof g === "object").length : 0;
@@ -5729,10 +7479,14 @@ function buildImportPreview(data) {
     counts.techNotes = Array.isArray(data.techNotes) ? data.techNotes.filter(n => n && typeof n === "object").length : 0;
     counts.maxLifts = Array.isArray(data.maxLifts) ? data.maxLifts.filter(e => e && typeof e === "object").length : 0;
     counts.calendar = countCalendarEntries(data.calendar);
+    counts.weekly = countWeeklyScheduleDays(data.weeklySchedule);
     counts.progress = countProgressEntries(data.progress);
     counts.exerciseHistory = Object.keys(sanitizeExerciseHistory(data.exerciseHistory)).length;
     counts.sessions = sanitizeSessionsList(data.sessions).length;
     counts.settings = countBackupSettings(data.settings);
+    const remPrev = previewReminderSettings(data.reminderSettings, true);
+    counts.reminders = remPrev.count;
+    reminderNote = remPrev.note; reminderConflict = remPrev.conflict;
   } else {
     counts.plans = mergeItems(state.plans.slice(), data.plans, "plans");
     counts.goals = mergeItems(state.goals.slice(), data.goals, "goals");
@@ -5740,10 +7494,14 @@ function buildImportPreview(data) {
     counts.techNotes = mergeItems(state.techNotes.slice(), data.techNotes, "techNotes");
     counts.maxLifts = mergeItems(state.maxLifts.slice(), data.maxLifts, "maxLifts");
     counts.calendar = previewCalendarMerge(state.calendar, data.calendar);
+    counts.weekly = previewWeeklyScheduleMerge(data.weeklySchedule);
     counts.progress = previewProgressMerge(data.progress);
     counts.exerciseHistory = previewExerciseHistoryMerge(data.exerciseHistory);
     counts.sessions = mergeItems(state.sessions.slice(), sanitizeSessionsList(data.sessions), "sessions");
     counts.settings = previewSettingsApply(data.settings);
+    const remPrev = previewReminderSettings(data.reminderSettings, false);
+    counts.reminders = remPrev.count;
+    reminderNote = remPrev.note; reminderConflict = remPrev.conflict;
   }
   const rows = [
     { label: "Schede", count: counts.plans },
@@ -5752,16 +7510,18 @@ function buildImportPreview(data) {
     { label: "Note tecniche", count: counts.techNotes },
     { label: "Massimali", count: counts.maxLifts },
     { label: "Eventi calendario", count: counts.calendar },
+    { label: "Settimana tipo (giorni)", count: counts.weekly },
     { label: "Progressi sessione", count: counts.progress },
     { label: "Ultima volta (storico)", count: counts.exerciseHistory },
     { label: "Storico sessioni", count: counts.sessions },
-    { label: "Impostazioni", count: counts.settings }
+    { label: "Impostazioni", count: counts.settings },
+    { label: "Promemoria allenamento", count: counts.reminders }
   ];
-  return { restoreMode, counts, rows, total: rows.reduce((s, r) => s + r.count, 0) };
+  return { restoreMode, counts, rows, total: rows.reduce((s, r) => s + r.count, 0), reminderNote, reminderConflict };
 }
 
 function applyImport(data, restoreMode) {
-  const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0 };
+  const counts = { plans: 0, goals: 0, journal: 0, techNotes: 0, maxLifts: 0, calendar: 0, weekly: 0, progress: 0, exerciseHistory: 0, sessions: 0, settings: 0, reminders: 0 };
   const clone = (v) => JSON.parse(JSON.stringify(v));
 
   if (restoreMode) {
@@ -5801,6 +7561,8 @@ function applyImport(data, restoreMode) {
     state.maxLifts.forEach((e, i) => { if (!e.id) e.id = uid("pr"); if (!e.createdAt) e.createdAt = i; if (e.unit === undefined) e.unit = ""; if (e.note === undefined) e.note = ""; });
 
     state.calendar = restoreCalendarFromBackup(data.calendar);
+    state.weeklySchedule = sanitizeWeeklySchedule(data.weeklySchedule);
+    counts.weekly = countWeeklyScheduleDays(state.weeklySchedule);
 
     state.maxLiftOrder = Array.isArray(data.maxLiftOrder) ? data.maxLiftOrder.filter(s => typeof s === "string" && s) : [];
     state.maxLifts.forEach(e => { if (e.exercise && !state.maxLiftOrder.includes(e.exercise)) state.maxLiftOrder.push(e.exercise); });
@@ -5818,6 +7580,7 @@ function applyImport(data, restoreMode) {
     state.sessions.forEach(s => { if (!s.id) s.id = uid("ses"); });
     counts.sessions = state.sessions.length;
     counts.settings = applySettings(data.settings);
+    counts.reminders = applyReminderSettingsImport(data.reminderSettings, true).count;
     counts.plans = state.plans.length;
     counts.goals = state.goals.length;
     counts.journal = state.journal.length;
@@ -5837,6 +7600,7 @@ function applyImport(data, restoreMode) {
     counts.techNotes = mergeItems(state.techNotes, data.techNotes, "techNotes");
     counts.maxLifts = mergeItems(state.maxLifts, data.maxLifts, "maxLifts");
     counts.calendar = mergeCalendar(state.calendar, data.calendar);
+    counts.weekly = mergeWeeklySchedule(data.weeklySchedule);
     counts.progress = applyProgressMerge(data.progress);
     counts.exerciseHistory = applyExerciseHistoryMerge(data.exerciseHistory);
     counts.sessions = mergeItems(state.sessions, sanitizeSessionsList(data.sessions), "sessions");
@@ -5844,6 +7608,7 @@ function applyImport(data, restoreMode) {
     state.maxLifts.forEach(e => { if (e.exercise && !state.maxLiftOrder.includes(e.exercise)) state.maxLiftOrder.push(e.exercise); });
     mergeStrings(state.planGroupOrder, data.planGroupOrder);
     counts.settings = applySettings(data.settings);
+    counts.reminders = applyReminderSettingsImport(data.reminderSettings, false).count;
 
     if (!state.currentPlanId || !state.plans.some(p => p.id === state.currentPlanId)) {
       const firstActive = state.plans.find(p => !p.archived) || state.plans[0] || null;
@@ -5853,7 +7618,8 @@ function applyImport(data, restoreMode) {
   }
 
   state.plans.forEach(p => ensureGroupInOrder(p.group));
-  savePlans(); saveGoals(); saveCalendar(); saveJournal(); saveTechNotes(); saveExerciseHistory(); saveSessions(); saveMaxLifts(); saveMaxLiftOrder(); savePlanGroupOrder();
+  savePlans(); saveGoals(); saveCalendar(); saveJournal(); saveTechNotes(); saveExerciseHistory(); saveSessions(); saveMaxLifts(); saveMaxLiftOrder(); savePlanGroupOrder(); saveWeeklySchedule();
+  applyWeeklySchedule();
   loadProgressForCurrentPlan();
 
   const backupTs = data.exportedAt ? new Date(data.exportedAt).getTime() : NaN;
@@ -5863,6 +7629,8 @@ function applyImport(data, restoreMode) {
   }
 
   syncAutoRestToggleUI(); syncNotifyToggleUI(); syncRestAlertTogglesUI();
+  renderReminderUI();
+  rescheduleReminders(Date.now());
   renderDrawer(); renderWorkout(); renderSettingsPlans(); renderSettingsArchive(); renderBackupStatus();
   return counts;
 }
@@ -5894,6 +7662,7 @@ function showImportPreview(data, preview) {
   content.appendChild(list);
 
   if (!preview.total) content.appendChild(el("div", "gen-hint", "Nessun nuovo dato da importare: questo backup è già presente."));
+  if (preview.reminderNote) content.appendChild(el("div", "gen-hint rem-import-note", preview.reminderNote));
 
   const actions = el("div", "sheet-actions");
   const cancelBtn = el("button", "btn-secondary", preview.total ? "Annulla" : "Chiudi");
@@ -5905,9 +7674,9 @@ function showImportPreview(data, preview) {
       closeSheet();
       const counts = applyImport(data, preview.restoreMode);
       if (preview.restoreMode) {
-        toast(`Backup ripristinato: ${counts.plans} schede, ${counts.goals} obiettivi, ${counts.journal} note diario, ${counts.techNotes} note tecniche, ${counts.maxLifts} massimali, ${counts.calendar} eventi calendario, ${counts.progress} progressi, ${counts.exerciseHistory} storico, ${counts.sessions} sessioni, ${counts.settings} impostazioni.`);
+        toast(`Backup ripristinato: ${counts.plans} schede, ${counts.goals} obiettivi, ${counts.journal} note diario, ${counts.techNotes} note tecniche, ${counts.maxLifts} massimali, ${counts.calendar} eventi calendario, ${counts.weekly} giorni settimana tipo, ${counts.progress} progressi, ${counts.exerciseHistory} storico, ${counts.sessions} sessioni, ${counts.settings} impostazioni, ${counts.reminders} promemoria.`);
       } else {
-        toast(`Uniti: +${counts.plans} schede, +${counts.goals} obiettivi, +${counts.journal} note diario, +${counts.techNotes} note tecniche, +${counts.maxLifts} massimali, +${counts.calendar} eventi calendario, +${counts.progress} progressi, +${counts.exerciseHistory} storico, +${counts.sessions} sessioni, +${counts.settings} impostazioni.`);
+        toast(`Uniti: +${counts.plans} schede, +${counts.goals} obiettivi, +${counts.journal} note diario, +${counts.techNotes} note tecniche, +${counts.maxLifts} massimali, +${counts.calendar} eventi calendario, +${counts.weekly} giorni settimana tipo, +${counts.progress} progressi, +${counts.exerciseHistory} storico, +${counts.sessions} sessioni, +${counts.settings} impostazioni, +${counts.reminders} promemoria.`);
       }
     });
     actions.appendChild(okBtn);
@@ -5952,17 +7721,23 @@ function initRouting() {
 }
 
 function init() {
-  applyTheme(getTheme());
+  applyTheme(getThemePrefs());
   loadState();
+  applyWeeklySchedule();
   wireGlobal();
+  wireThemeSystem();
   wireSheetPull();
   wireAiBuilder();
+  wireSettingsAccordion();
+  wireReminders();
+  wireNickname();
   wireTimer();
   wireAutoBackup();
   registerServiceWorker();
   initRouting();
   renderDrawer();
   wireViewPersistence();
+  initReminderEngine();
 }
 
 function wireViewPersistence() {
