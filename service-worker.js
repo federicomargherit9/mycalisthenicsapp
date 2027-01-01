@@ -1,4 +1,4 @@
-const CACHE_NAME = "mca-cache-v24";
+const CACHE_NAME = "mca-cache-v25";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -43,8 +43,24 @@ self.addEventListener("fetch", (event) => {
   // Network-first: always try to fetch the latest version online first,
   // so updates show up immediately. Only fall back to the offline cache
   // if there's no connection (e.g. no signal in the gym).
+  // Navigations and local assets bypass the browser HTTP cache, so a new
+  // deploy is picked up on the first reload even if GitHub Pages sends
+  // cache-control: max-age=600.
+  let netPromise;
+  if (event.request.mode === "navigate") {
+    netPromise = fetch(event.request, { cache: "no-store" });
+  } else {
+    try {
+      const u = new URL(event.request.url);
+      netPromise = u.origin === self.location.origin
+        ? fetch(event.request, { cache: "no-cache" })
+        : fetch(event.request);
+    } catch (e) {
+      netPromise = fetch(event.request);
+    }
+  }
   event.respondWith(
-    fetch(event.request)
+    netPromise
       .then((response) => {
         if (response && response.status === 200 && response.type === "basic") {
           const copy = response.clone();

@@ -8,7 +8,7 @@ const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type"
+  "Access-Control-Allow-Headers": "Content-Type, X-MCA-Token, Authorization"
 };
 
 function json(data, status = 200) {
@@ -46,6 +46,23 @@ function uint32BE(n) {
 async function sha256Hex(text) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(text)));
   return Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/* ---------- shared token ---------- */
+
+async function checkToken(request, env) {
+  const expected = String((env && env.PUSH_TOKEN) || "").trim();
+  if (!expected) return { ok: false, status: 500, error: "Missing PUSH_TOKEN secret" };
+  let given = String(request.headers.get("X-MCA-Token") || "").trim();
+  if (!given) {
+    const auth = String(request.headers.get("Authorization") || "").trim();
+    const m = /^Bearer\s+(.+)$/i.exec(auth);
+    if (m) given = m[1].trim();
+  }
+  const a = await sha256Hex(given);
+  const b = await sha256Hex(expected);
+  if (a === b) return { ok: true, status: 200, error: "" };
+  return { ok: false, status: 401, error: "Unauthorized" };
 }
 
 /* ---------- VAPID ---------- */
@@ -243,6 +260,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: JSON_HEADERS });
+
+    const auth = await checkToken(request, env);
+    if (!auth.ok) return json({ error: auth.error }, auth.status);
 
     if (request.method === "GET" && url.pathname === "/config") {
       try {

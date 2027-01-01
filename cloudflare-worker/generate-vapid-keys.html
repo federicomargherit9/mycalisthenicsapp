@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Genera chiavi VAPID e token - MyCalisthenicsApp</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0e1626; color: #e8eef7; margin: 0; padding: 24px; line-height: 1.45; }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 1.3rem; margin-top: 0; }
+  p { color: #b9c6d8; }
+  label { display: block; margin-top: 18px; font-weight: 600; }
+  textarea { width: 100%; box-sizing: border-box; min-height: 90px; margin-top: 6px; padding: 10px; border-radius: 8px; border: 1px solid #2b3b55; background: #0a101c; color: #e8eef7; font-family: ui-monospace, monospace; font-size: 0.85rem; resize: vertical; }
+  button { margin-top: 12px; padding: 10px 16px; border-radius: 8px; border: 0; background: #2f7df6; color: #fff; font-weight: 600; font-size: 1rem; cursor: pointer; }
+  .warn { background: #3a2a12; border: 1px solid #7a5418; color: #ffd89a; padding: 10px 12px; border-radius: 8px; margin-top: 18px; }
+  .ok { color: #7fe3a0; font-size: 0.9rem; margin-left: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Genera chiavi VAPID e token (senza Node.js)</h1>
+  <p>Questa pagina gira solo nel tuo browser. Le chiavi vengono create sul tuo dispositivo e non vengono inviate da nessuna parte.</p>
+  <button type="button" id="genBtn">Genera chiavi e token</button>
+  <div id="out" hidden>
+    <label for="priv">1) Secret <code>VAPID_PRIVATE_KEY</code> (una sola riga JSON, tienila segreta)</label>
+    <textarea id="priv" readonly></textarea>
+    <label for="token">2) Secret <code>PUSH_TOKEN</code> (token condiviso, tienilo segreto)</label>
+    <textarea id="token" readonly></textarea>
+    <label for="pub">3) Chiave pubblica di controllo (facoltativa, il Worker la ricava da solo)</label>
+    <textarea id="pub" readonly></textarea>
+    <div class="warn">Non condividere la chiave privata né il token e non metterli nel repository. Incollali solo nei secret del Worker Cloudflare e, per il token, nell'app.</div>
+  </div>
+  <p id="err" class="warn" hidden></p>
+</main>
+<script>
+(function () {
+  function b64url(bytes) {
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  document.getElementById("genBtn").addEventListener("click", async function () {
+    var errEl = document.getElementById("err");
+    errEl.hidden = true;
+    try {
+      if (!window.crypto || !crypto.subtle) {
+        throw new Error("Questo browser non permette Web Crypto qui. Apri questa pagina con Chrome/Edge/Firefox, oppure usa Node.js.");
+      }
+      var pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+      var jwk = await crypto.subtle.exportKey("jwk", pair.privateKey);
+      var pubRaw = new Uint8Array(await crypto.subtle.exportKey("raw", pair.publicKey));
+      var random = new Uint8Array(32);
+      crypto.getRandomValues(random);
+      var token = Array.from(random).map(function (b) { return b.toString(16).padStart(2, "0"); }).join("");
+      document.getElementById("priv").value = JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y, d: jwk.d });
+      document.getElementById("token").value = token;
+      document.getElementById("pub").value = b64url(pubRaw);
+      document.getElementById("out").hidden = false;
+    } catch (e) {
+      errEl.textContent = String((e && e.message) || e);
+      errEl.hidden = false;
+    }
+  });
+})();
+</script>
+</body>
+</html>

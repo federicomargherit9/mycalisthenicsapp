@@ -20,7 +20,7 @@
     if (t === "light" || t === "red") document.documentElement.dataset.theme = t;
   } catch (e) {}
 </script>
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=25">
 </head>
 <body>
 
@@ -463,10 +463,14 @@
 
           <div class="rem-block" id="pushCloudBlock">
             <div class="subblock-header"><span>NOTIFICHE AD APP CHIUSA (CLOUDFLARE)</span></div>
-            <div class="gen-hint">Opzionale. Con un Worker Cloudflare i promemoria arrivano anche quando l'app è chiusa. Incolla l'indirizzo del Worker (https://...workers.dev) e tocca Attiva.</div>
+            <div class="gen-hint">Opzionale. Con un Worker Cloudflare i promemoria arrivano anche quando l'app è chiusa. Incolla l'indirizzo del Worker (https://...workers.dev) e il token segreto, poi tocca Attiva.</div>
             <div class="field">
               <label for="pushWorkerUrl">Indirizzo Worker</label>
               <input type="url" id="pushWorkerUrl" placeholder="https://mycalisthenics-push.tuonome.workers.dev" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="field">
+              <label for="pushToken">Token segreto</label>
+              <input type="password" id="pushToken" placeholder="Lo stesso valore di PUSH_TOKEN su Cloudflare" autocomplete="off" spellcheck="false">
             </div>
             <div class="rem-actions-row">
               <button type="button" class="btn-primary btn-compact" id="btnPushActivate">Attiva</button>
@@ -681,6 +685,6 @@
   </div>
 </div>
 
-<script src="js/app.js"></script>
+<script src="js/app.js?v=25"></script>
 </body>
 </html>

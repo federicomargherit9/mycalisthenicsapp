@@ -6441,12 +6441,9 @@ function rescheduleReminders(nowMs) {
     if (remState.fired[item.key]) { if (item.snoozeId) { removeReminderSnooze(item.snoozeId); dirty = true; } return; }
     if (item.when <= now) {
       if (pushCloudActive()) {
-        if (now - item.when <= REM_FIRE_GRACE_MS) {
-          remState.fired[item.key] = now;
-          if (item.snoozeId) removeReminderSnooze(item.snoozeId);
-          addReminderLog("sent", item.title, item.body, item.when);
-          dirty = true;
-        }
+        // Cloud Push is active: the Worker sends this reminder. Never mark it
+        // as fired here, otherwise the Worker's notification is lost.
+        if (item.snoozeId) { removeReminderSnooze(item.snoozeId); dirty = true; }
       } else if (now - item.when <= REM_FIRE_GRACE_MS) toFire.push(item);
     } else {
       nextPlanned[item.key] = { key: item.key, entryId: item.entryId, ruleId: item.ruleId, kind: item.kind, when: item.when, title: item.title, body: item.body, tag: item.tag, snoozeId: item.snoozeId || "" };
@@ -6544,12 +6541,8 @@ function handleMissedRemindersOnOpen() {
   const now = Date.now();
   const planned = remState.planned || {};
   if (pushCloudActive()) {
-    let changed = false;
-    Object.keys(planned).forEach(k => {
-      const p = planned[k];
-      if (p && p.when && p.when <= now && !remState.fired[k]) { remState.fired[k] = now; delete remState.planned[k]; changed = true; }
-    });
-    if (changed) saveRemState();
+    // The Worker is the sender: do not touch planned reminders here, so a
+    // reminder that is due right now is still sent by the Worker cron.
     return 0;
   }
   const missed = [];
@@ -6838,7 +6831,7 @@ async function sendReminderTest() {
 let pushConfigCache = null;
 let pushSyncTimer = null;
 let pushLastSig = "";
-function defaultPushConfig() { return { workerUrl: "", enabled: false, publicKey: "", lastSync: 0, lastError: "" }; }
+function defaultPushConfig() { return { workerUrl: "", token: "", enabled: false, publicKey: "", lastSync: 0, lastError: "" }; }
 function getPushConfig() {
   if (!pushConfigCache) {
     let raw = null;
@@ -6846,6 +6839,7 @@ function getPushConfig() {
     const def = defaultPushConfig();
     if (raw && typeof raw === "object" && !Array.isArray(raw)) {
       def.workerUrl = typeof raw.workerUrl === "string" ? raw.workerUrl : "";
+      def.token = typeof raw.token === "string" ? raw.token : "";
       def.enabled = raw.enabled === true;
       def.publicKey = typeof raw.publicKey === "string" ? raw.publicKey : "";
       def.lastSync = Number(raw.lastSync) || 0;
@@ -6870,7 +6864,12 @@ function normalizeWorkerUrl(v) {
 function pushCloudSupported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
 function pushCloudActive() {
   const c = getPushConfig();
-  return !!(c.enabled && c.workerUrl && reminderActive() && pushCloudSupported());
+  return !!(c.enabled && c.workerUrl && c.token && !c.lastError && reminderActive() && pushCloudSupported());
+}
+function pushAuthHeaders(c, extra) {
+  const h = Object.assign({}, extra || {});
+  if (c && c.token) h["X-MCA-Token"] = c.token;
+  return h;
 }
 function pushB64UrlBytes(s) {
   const str = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
@@ -6913,7 +6912,7 @@ function schedulePushCloudSync() {
 }
 async function syncPushCloudNow(force) {
   const c = getPushConfig();
-  if (!c.enabled || !c.workerUrl || !pushCloudSupported()) return false;
+  if (!c.enabled || !c.workerUrl || !c.token || !pushCloudSupported()) return false;
   const sub = await getPushSubscriptionSafe();
   if (!sub) { c.lastError = "Sottoscrizione push non trovata: tocca Attiva."; savePushConfig(); renderPushCloudUI(); return false; }
   const reminders = collectPushReminders();
@@ -6921,7 +6920,8 @@ async function syncPushCloudNow(force) {
   const sig = JSON.stringify([sub.endpoint, reminders.map(r => [r.key, r.when, r.title, r.body])]);
   if (!force && sig === pushLastSig) return true;
   try {
-    const res = await fetch(c.workerUrl + "/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: subJson, reminders }) });
+    const res = await fetch(c.workerUrl + "/sync", { method: "POST", headers: pushAuthHeaders(c, { "Content-Type": "application/json" }), body: JSON.stringify({ subscription: subJson, reminders }) });
+    if (res.status === 401) { c.lastError = "Token non valido: usa lo stesso valore di PUSH_TOKEN su Cloudflare."; savePushConfig(); renderPushCloudUI(); return false; }
     if (!res.ok) throw new Error("HTTP " + res.status);
     pushLastSig = sig;
     c.lastSync = Date.now(); c.lastError = ""; savePushConfig(); renderPushCloudUI();
@@ -6934,14 +6934,18 @@ async function syncPushCloudNow(force) {
 async function activatePushCloud() {
   if (!pushCloudSupported()) { toast("Questo browser non supporta le notifiche push. Su iPhone aggiungi l'app alla schermata Home (iOS 16.4 o successivo)."); renderPushCloudUI(); return; }
   const input = $("#pushWorkerUrl");
+  const tokenInput = $("#pushToken");
   const url = normalizeWorkerUrl(input ? input.value : getPushConfig().workerUrl);
+  const token = String((tokenInput ? tokenInput.value : getPushConfig().token) || "").trim();
   if (!url) { toast("Inserisci l'indirizzo https del Worker Cloudflare."); return; }
+  if (!token) { toast("Inserisci il token segreto (PUSH_TOKEN)."); return; }
   const perm = await requestReminderPermission();
   if (perm !== "granted") { toast(perm === "denied" ? "Notifiche bloccate dal browser." : "Permesso notifiche non concesso."); renderPushCloudUI(); return; }
   const c = getPushConfig();
-  c.workerUrl = url; c.lastError = ""; savePushConfig(); renderPushCloudUI();
+  c.workerUrl = url; c.token = token; c.lastError = ""; savePushConfig(); renderPushCloudUI();
   try {
-    const cfgRes = await fetch(url + "/config", { cache: "no-store" });
+    const cfgRes = await fetch(url + "/config", { cache: "no-store", headers: pushAuthHeaders(c) });
+    if (cfgRes.status === 401) throw new Error("token");
     if (!cfgRes.ok) throw new Error("config");
     const cfg = await cfgRes.json();
     const pubKey = String((cfg && cfg.publicKey) || "");
@@ -6961,8 +6965,14 @@ async function activatePushCloud() {
     renderReminderUI();
     toast("Notifiche ad app chiusa attivate.");
   } catch (e) {
-    c.enabled = false; c.lastError = "Attivazione non riuscita. Controlla l'indirizzo del Worker."; savePushConfig(); renderPushCloudUI();
-    toast("Attivazione non riuscita: controlla che il Worker sia pubblicato.");
+    const tokenErr = e && e.message === "token";
+    if (!tokenErr && /^Token non valido/.test(c.lastError || "")) {
+      c.enabled = false; savePushConfig(); renderPushCloudUI();
+      toast("Token non valido: controlla il token nell'app e PUSH_TOKEN su Cloudflare.");
+      return;
+    }
+    c.enabled = false; c.lastError = tokenErr ? "Token non valido: usa lo stesso valore di PUSH_TOKEN su Cloudflare." : "Attivazione non riuscita. Controlla l'indirizzo del Worker."; savePushConfig(); renderPushCloudUI();
+    toast(tokenErr ? "Token non valido." : "Attivazione non riuscita: controlla che il Worker sia pubblicato.");
   }
 }
 async function deactivatePushCloud() {
@@ -6970,11 +6980,12 @@ async function deactivatePushCloud() {
   const sub = await getPushSubscriptionSafe();
   if (sub) {
     if (c.workerUrl) {
-      try { await fetch(c.workerUrl + "/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }); } catch (e) {}
+      try { await fetch(c.workerUrl + "/unsubscribe", { method: "POST", headers: pushAuthHeaders(c, { "Content-Type": "application/json" }), body: JSON.stringify({ endpoint: sub.endpoint }) }); } catch (e) {}
     }
     try { await sub.unsubscribe(); } catch (e) {}
   }
   c.enabled = false; c.lastSync = 0; c.lastError = ""; savePushConfig(); pushLastSig = ""; renderReminderUI();
+  if (remEngineReady) rescheduleReminders(Date.now());
   toast("Notifiche ad app chiusa disattivate.");
 }
 async function sendPushCloudTest() {
@@ -6983,7 +6994,8 @@ async function sendPushCloudTest() {
   const sub = await getPushSubscriptionSafe();
   if (!sub) { toast("Sottoscrizione push non trovata: tocca Attiva."); return; }
   try {
-    const res = await fetch(c.workerUrl + "/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+    const res = await fetch(c.workerUrl + "/test", { method: "POST", headers: pushAuthHeaders(c, { "Content-Type": "application/json" }), body: JSON.stringify({ endpoint: sub.endpoint }) });
+    if (res.status === 401) { toast("Token non valido: controlla il token nell'app e PUSH_TOKEN su Cloudflare."); return; }
     if (!res.ok) throw new Error("HTTP " + res.status);
     toast("Prova inviata dal Worker: dovrebbe arrivare anche con l'app chiusa.", 4000);
   } catch (e) { toast("Prova non riuscita: controlla il Worker."); }
@@ -6994,6 +7006,8 @@ function renderPushCloudUI() {
   const c = getPushConfig();
   const input = $("#pushWorkerUrl");
   if (input && document.activeElement !== input) input.value = c.workerUrl;
+  const tokenInput = $("#pushToken");
+  if (tokenInput && document.activeElement !== tokenInput) tokenInput.value = c.token || "";
   const status = $("#pushCloudStatus");
   const activateBtn = $("#btnPushActivate"), testBtn = $("#btnPushTestServer"), deactivateBtn = $("#btnPushDeactivate");
   if (activateBtn) activateBtn.textContent = c.enabled ? "Riattiva" : "Attiva";
@@ -7003,6 +7017,7 @@ function renderPushCloudUI() {
     if (!pushCloudSupported()) status.textContent = "Questo browser non supporta le notifiche push. Su iPhone serve l'app aggiunta alla schermata Home (iOS 16.4+).";
     else if (!c.workerUrl) status.textContent = "Non configurato. Incolla l'indirizzo del Worker e tocca Attiva.";
     else if (!c.enabled) status.textContent = c.lastError ? c.lastError : "Configurato ma spento. Tocca Attiva per ricevere i promemoria ad app chiusa.";
+    else if (!c.token) status.textContent = "Manca il token segreto. Incollalo qui sopra e tocca Attiva.";
     else if (!reminderActive()) status.textContent = "Worker pronto, ma i promemoria o il permesso notifiche sono spenti qui sopra.";
     else if (c.lastError) status.textContent = c.lastError;
     else status.textContent = "Attivo: i promemoria vengono inviati dal Worker Cloudflare anche con l'app chiusa." + (c.lastSync ? " Ultimo aggiornamento: " + fmtDateTime(c.lastSync) + "." : "");
@@ -7359,6 +7374,13 @@ function bindReminderTickerListeners() {
   });
   window.addEventListener("focus", () => { if (remEngineReady) { renderReminderUI(); rescheduleReminders(Date.now()); } });
   window.addEventListener("online", () => { if (remEngineReady) rescheduleReminders(Date.now()); });
+  window.addEventListener("pagehide", () => {
+    if (!remEngineReady) return;
+    const c = getPushConfig();
+    if (!c.enabled || !c.workerUrl || !c.token) return;
+    if (pushSyncTimer) { clearTimeout(pushSyncTimer); pushSyncTimer = null; }
+    syncPushCloudNow(false).catch(() => {});
+  });
 }
 function initReminderEngine() {
   ensureRemState();
@@ -9155,7 +9177,11 @@ function openPartialBackupSheet() {
 
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
-    window.addEventListener("load", () => { navigator.serviceWorker.register("service-worker.js").catch(() => {}); });
+    window.addEventListener("load", () => {
+      navigator.serviceWorker.register("service-worker.js", { updateViaCache: "none" })
+        .then((reg) => { if (reg && typeof reg.update === "function") reg.update().catch(() => {}); })
+        .catch(() => {});
+    });
   }
 }
 
