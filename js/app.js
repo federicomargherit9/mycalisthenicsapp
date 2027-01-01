@@ -126,6 +126,7 @@ const state = {
 function loadState() {
   state.plans = JSON.parse(localStorage.getItem(K_PLANS) || "null") || seedPlans();
   state.plans.forEach(p => { if (!p.group) p.group = "Generale"; if (p.estimatedMinutes === undefined) p.estimatedMinutes = 0; if (p.archived === undefined) p.archived = false; p.phases.forEach(ph => { if (ph.restAfter === undefined) ph.restAfter = 0; ph.exercises.forEach(e => { if (e.restAfter === undefined) e.restAfter = 0; if (e.repScheme === undefined) e.repScheme = null; }); }); });
+  backfillPlanPatterns(state.plans);
   // Music player was removed: drop its old local data if still present.
   localStorage.removeItem("mca_tracks_v2");
   localStorage.removeItem("mca_tracks_v1");
@@ -5530,6 +5531,25 @@ function aiInferPattern(name, extraNames) {
   const list = [name].concat(Array.isArray(extraNames) ? extraNames : []);
   for (const n of list) { const p = tryOne(n); if (p) return p; }
   return "";
+}
+/* Saved plans created before patterns were added may have none: fill only
+   the missing ones, so patterns already set by the user stay untouched. */
+function backfillPlanPatterns(plans) {
+  const fill = (e) => {
+    if (!e || typeof e !== "object") return;
+    if (PATTERN_LABELS[e.pattern]) return;
+    if (e.type === "circuit" || Array.isArray(e.steps)) {
+      e.pattern = aiInferPattern(e.name, (e.steps || []).map(st => st && st.name)) || "core";
+    } else {
+      e.pattern = aiInferPattern(e.name) || "push";
+    }
+  };
+  (Array.isArray(plans) ? plans : []).forEach(p => {
+    if (!p || !Array.isArray(p.phases)) return;
+    p.phases.forEach(ph => {
+      if (ph && Array.isArray(ph.exercises)) ph.exercises.forEach(fill);
+    });
+  });
 }
 function normalizeAiExercise(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
