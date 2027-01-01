@@ -1,4 +1,4 @@
-const CACHE_NAME = "mca-cache-v23";
+const CACHE_NAME = "mca-cache-v24";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -54,6 +54,35 @@ self.addEventListener("fetch", (event) => {
       })
       .catch(() => caches.match(event.request))
   );
+});
+
+// Web Push received from the Cloudflare Worker (works with the app closed).
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data ? event.data.json() : {}; } catch (e) {
+    try { payload = { title: "Promemoria allenamento", body: event.data ? event.data.text() : "" }; } catch (err) { payload = {}; }
+  }
+  const data = payload.data && typeof payload.data === "object" ? payload.data : {};
+  const title = payload.title || data.title || "Promemoria allenamento";
+  const body = payload.body || data.body || "";
+  const opts = {
+    body,
+    icon: "icons/icon-192.png",
+    badge: "icons/icon-192.png",
+    tag: payload.tag || ("mca-push-" + Date.now()),
+    renotify: true,
+    data: Object.assign({ reminder: true, title, body }, data)
+  };
+  if (data.kind !== "test") {
+    opts.actions = [
+      { action: "open", title: "Apri allenamento" },
+      { action: "done", title: "Segna fatto" },
+      { action: "snooze1h", title: "Rinvia 1 ora" },
+      { action: "snoozeEve", title: "Stasera" },
+      { action: "snoozeMorning", title: "Domani mattina" }
+    ];
+  }
+  event.waitUntil(self.registration.showNotification(title, opts));
 });
 
 // Notification click.

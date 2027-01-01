@@ -1,0 +1,21 @@
+name = "mycalisthenics-push"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+# Create it once with:  npx wrangler kv namespace create PUSH_KV
+# Then copy the "id" printed by wrangler here.
+[[kv_namespaces]]
+binding = "PUSH_KV"
+id = "INCOLLA_QUI_L_ID_DEL_KV"
+
+# Every minute: the Worker checks the reminders that are due and sends Web Push.
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+# Put a real contact address (or an https URL) here. Apple/Google may use it.
+VAPID_SUBJECT = "mailto:tua-email@example.com"
+
+# The VAPID private key is a secret, not a var. Set it with:
+#   npx wrangler secret put VAPID_PRIVATE_KEY
+# and paste the JSON printed by:  node generate-vapid-keys.mjs

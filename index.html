@@ -461,6 +461,21 @@
             </div>
           </div>
 
+          <div class="rem-block" id="pushCloudBlock">
+            <div class="subblock-header"><span>NOTIFICHE AD APP CHIUSA (CLOUDFLARE)</span></div>
+            <div class="gen-hint">Opzionale. Con un Worker Cloudflare i promemoria arrivano anche quando l'app è chiusa. Incolla l'indirizzo del Worker (https://...workers.dev) e tocca Attiva.</div>
+            <div class="field">
+              <label for="pushWorkerUrl">Indirizzo Worker</label>
+              <input type="url" id="pushWorkerUrl" placeholder="https://mycalisthenics-push.tuonome.workers.dev" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="rem-actions-row">
+              <button type="button" class="btn-primary btn-compact" id="btnPushActivate">Attiva</button>
+              <button type="button" class="btn-secondary btn-compact hidden" id="btnPushTestServer">Prova dal server</button>
+              <button type="button" class="btn-secondary btn-compact hidden" id="btnPushDeactivate">Disattiva</button>
+            </div>
+            <div class="gen-hint" id="pushCloudStatus">Non configurato.</div>
+          </div>
+
           <div class="rem-block">
             <div class="subblock-header"><span>PROVA E DIAGNOSI</span></div>
             <div class="rem-actions-row">

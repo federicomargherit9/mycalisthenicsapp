@@ -34,6 +34,7 @@ const K_AI_PANEL_OPEN = "mca_ai_builder_open";
 const K_SETTINGS_ACC = "mca_settings_acc_v1";
 const K_REM_SETTINGS = "mca_reminder_settings_v1";
 const K_REM_STATE = "mca_reminder_state_v1";
+const K_PUSH_CONFIG = "mca_push_cloud_v1";
 
 /* =========================================================
    MOTIVATIONAL QUOTES
@@ -157,6 +158,7 @@ function loadState() {
   if (!state.exerciseHistory || typeof state.exerciseHistory !== "object" || Array.isArray(state.exerciseHistory)) state.exerciseHistory = {};
   state.sessions = sanitizeSessionsList(JSON.parse(localStorage.getItem(K_SESSIONS) || "[]"));
   state.sessions.forEach(s => { if (!s.id) s.id = uid("ses"); });
+  backfillSessionPatterns(state.sessions, state.plans);
   state.maxLiftOrder = JSON.parse(localStorage.getItem(K_MAX_LIFT_ORDER) || "null") || [];
   state.maxLifts.forEach(e => { if (!state.maxLiftOrder.includes(e.exercise)) state.maxLiftOrder.push(e.exercise); });
 
@@ -167,7 +169,7 @@ function loadState() {
   state.weeklySchedule = sanitizeWeeklySchedule(JSON.parse(localStorage.getItem(K_WEEKLY_SCHEDULE) || "null"));
   saveWeeklySchedule();
 
-  savePlans(); saveCalendar(); savePlanGroupOrder();
+  savePlans(); saveCalendar(); savePlanGroupOrder(); saveSessions();
   state.currentPlanId = localStorage.getItem(K_LAST_PLAN) || (state.plans[0] && state.plans[0].id) || null;
   const cp = state.plans.find(p => p.id === state.currentPlanId);
   if (!cp || cp.archived) {
@@ -5551,6 +5553,37 @@ function backfillPlanPatterns(plans) {
     });
   });
 }
+/* Old sessions were saved before patterns existed and carry an empty
+   pattern. Fill only the missing ones: first from the matching plan entry
+   (by id, then by name), then with the same inference used for new plans. */
+function backfillSessionPatterns(sessions, plans) {
+  const byId = new Map(), byName = new Map();
+  (Array.isArray(plans) ? plans : []).forEach(p => {
+    if (!p || !Array.isArray(p.phases)) return;
+    p.phases.forEach(ph => {
+      if (!ph || !Array.isArray(ph.exercises)) return;
+      ph.exercises.forEach(e => {
+        if (!e || typeof e !== "object" || !PATTERN_LABELS[e.pattern]) return;
+        if (e.id && !byId.has(e.id)) byId.set(e.id, e.pattern);
+        const k = exerciseHistoryKey(e.name || "");
+        if (k && !byName.has(k)) byName.set(k, e.pattern);
+      });
+    });
+  });
+  let changed = false;
+  (Array.isArray(sessions) ? sessions : []).forEach(s => {
+    if (!s || !Array.isArray(s.exercises)) return;
+    s.exercises.forEach(ex => {
+      if (!ex || typeof ex !== "object" || PATTERN_LABELS[ex.pattern]) return;
+      const k = exerciseHistoryKey(ex.name || "");
+      let pat = (ex.id && byId.get(ex.id)) || (k && byName.get(k)) || "";
+      if (!pat) pat = ex.type === "circuit" ? (aiInferPattern(ex.name) || "core") : (aiInferPattern(ex.name) || "push");
+      ex.pattern = pat;
+      changed = true;
+    });
+  });
+  return changed;
+}
 function normalizeAiExercise(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const isCircuit = raw.type === "circuit" || Array.isArray(raw.steps);
@@ -6388,6 +6421,7 @@ function rescheduleReminders(nowMs) {
   if (!reminderActive()) {
     if (Object.keys(remState.planned || {}).length) { remState.planned = {}; saveRemState(); }
     if (remTickTimer) { clearTimeout(remTickTimer); remTickTimer = null; }
+    schedulePushCloudSync();
     return;
   }
   let dirty = false;
@@ -6406,7 +6440,14 @@ function rescheduleReminders(nowMs) {
   cands.forEach(item => {
     if (remState.fired[item.key]) { if (item.snoozeId) { removeReminderSnooze(item.snoozeId); dirty = true; } return; }
     if (item.when <= now) {
-      if (now - item.when <= REM_FIRE_GRACE_MS) toFire.push(item);
+      if (pushCloudActive()) {
+        if (now - item.when <= REM_FIRE_GRACE_MS) {
+          remState.fired[item.key] = now;
+          if (item.snoozeId) removeReminderSnooze(item.snoozeId);
+          addReminderLog("sent", item.title, item.body, item.when);
+          dirty = true;
+        }
+      } else if (now - item.when <= REM_FIRE_GRACE_MS) toFire.push(item);
     } else {
       nextPlanned[item.key] = { key: item.key, entryId: item.entryId, ruleId: item.ruleId, kind: item.kind, when: item.when, title: item.title, body: item.body, tag: item.tag, snoozeId: item.snoozeId || "" };
     }
@@ -6428,6 +6469,7 @@ function rescheduleReminders(nowMs) {
   if (dirty) saveRemState();
   toFire.sort((a, b) => a.when - b.when).forEach(item => fireReminderItem(item, now));
   scheduleReminderTick();
+  schedulePushCloudSync();
 }
 function scheduleReminderTick() {
   if (!remEngineReady) return;
@@ -6501,6 +6543,15 @@ function handleMissedRemindersOnOpen() {
   ensureRemState();
   const now = Date.now();
   const planned = remState.planned || {};
+  if (pushCloudActive()) {
+    let changed = false;
+    Object.keys(planned).forEach(k => {
+      const p = planned[k];
+      if (p && p.when && p.when <= now && !remState.fired[k]) { remState.fired[k] = now; delete remState.planned[k]; changed = true; }
+    });
+    if (changed) saveRemState();
+    return 0;
+  }
   const missed = [];
   Object.keys(planned).forEach(k => {
     const p = planned[k];
@@ -6780,6 +6831,184 @@ async function sendReminderTest() {
   }, 10000);
 }
 
+/* ---- Web Push with app closed: Cloudflare Worker + cron ----
+   The app sends the Worker its push subscription and the upcoming reminder
+   timestamps (epoch ms, already in local time). The Worker cron sends the
+   notification when the time comes, even if the app is closed. */
+let pushConfigCache = null;
+let pushSyncTimer = null;
+let pushLastSig = "";
+function defaultPushConfig() { return { workerUrl: "", enabled: false, publicKey: "", lastSync: 0, lastError: "" }; }
+function getPushConfig() {
+  if (!pushConfigCache) {
+    let raw = null;
+    try { raw = JSON.parse(localStorage.getItem(K_PUSH_CONFIG) || "null"); } catch (e) { raw = null; }
+    const def = defaultPushConfig();
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      def.workerUrl = typeof raw.workerUrl === "string" ? raw.workerUrl : "";
+      def.enabled = raw.enabled === true;
+      def.publicKey = typeof raw.publicKey === "string" ? raw.publicKey : "";
+      def.lastSync = Number(raw.lastSync) || 0;
+      def.lastError = typeof raw.lastError === "string" ? raw.lastError : "";
+    }
+    pushConfigCache = def;
+  }
+  return pushConfigCache;
+}
+function savePushConfig() { try { localStorage.setItem(K_PUSH_CONFIG, JSON.stringify(getPushConfig())); } catch (e) {} }
+function normalizeWorkerUrl(v) {
+  let s = String(v || "").trim();
+  if (!s) return "";
+  if (!/^https?:\/\//i.test(s)) s = "https://" + s;
+  s = s.replace(/\/+$/, "");
+  try {
+    const u = new URL(s);
+    if (u.protocol !== "https:" && !(u.protocol === "http:" && /^(localhost|127\.0\.0\.1)$/.test(u.hostname))) return "";
+    return u.origin + u.pathname.replace(/\/+$/, "");
+  } catch (e) { return ""; }
+}
+function pushCloudSupported() { return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window; }
+function pushCloudActive() {
+  const c = getPushConfig();
+  return !!(c.enabled && c.workerUrl && reminderActive() && pushCloudSupported());
+}
+function pushB64UrlBytes(s) {
+  const str = String(s || "").replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(str + "=".repeat((4 - str.length % 4) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+function pushBytesEqual(a, b) {
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+function collectPushReminders() {
+  ensureRemState();
+  const now = Date.now();
+  const settings = getReminderSettings();
+  if (!settings.enabled || !reminderActive()) return [];
+  const list = collectReminderCandidates(now).filter(it => it && it.when > now + 1000 && !remState.fired[it.key]);
+  list.sort((a, b) => a.when - b.when);
+  return list.slice(0, 300).map(it => ({
+    key: String(it.key || ""), when: Math.round(it.when),
+    title: String(it.title || "Promemoria allenamento").slice(0, 160),
+    body: String(it.body || "").slice(0, 400),
+    tag: String(it.tag || "").slice(0, 200),
+    entryId: String(it.entryId || "").slice(0, 200),
+    ruleId: String(it.ruleId || "").slice(0, 200),
+    kind: String(it.kind || "").slice(0, 40)
+  }));
+}
+async function getPushSubscriptionSafe() {
+  if (!("serviceWorker" in navigator)) return null;
+  try { const reg = await navigator.serviceWorker.ready; return await reg.pushManager.getSubscription(); } catch (e) { return null; }
+}
+function schedulePushCloudSync() {
+  const c = getPushConfig();
+  if (!c.enabled || !c.workerUrl) return;
+  if (pushSyncTimer) clearTimeout(pushSyncTimer);
+  pushSyncTimer = setTimeout(() => { pushSyncTimer = null; syncPushCloudNow(false).catch(() => {}); }, 900);
+}
+async function syncPushCloudNow(force) {
+  const c = getPushConfig();
+  if (!c.enabled || !c.workerUrl || !pushCloudSupported()) return false;
+  const sub = await getPushSubscriptionSafe();
+  if (!sub) { c.lastError = "Sottoscrizione push non trovata: tocca Attiva."; savePushConfig(); renderPushCloudUI(); return false; }
+  const reminders = collectPushReminders();
+  const subJson = typeof sub.toJSON === "function" ? sub.toJSON() : { endpoint: sub.endpoint, keys: { p256dh: "", auth: "" } };
+  const sig = JSON.stringify([sub.endpoint, reminders.map(r => [r.key, r.when, r.title, r.body])]);
+  if (!force && sig === pushLastSig) return true;
+  try {
+    const res = await fetch(c.workerUrl + "/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ subscription: subJson, reminders }) });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    pushLastSig = sig;
+    c.lastSync = Date.now(); c.lastError = ""; savePushConfig(); renderPushCloudUI();
+    return true;
+  } catch (e) {
+    c.lastError = "Worker non raggiungibile. Controlla l'indirizzo e che sia pubblicato."; savePushConfig(); renderPushCloudUI();
+    return false;
+  }
+}
+async function activatePushCloud() {
+  if (!pushCloudSupported()) { toast("Questo browser non supporta le notifiche push. Su iPhone aggiungi l'app alla schermata Home (iOS 16.4 o successivo)."); renderPushCloudUI(); return; }
+  const input = $("#pushWorkerUrl");
+  const url = normalizeWorkerUrl(input ? input.value : getPushConfig().workerUrl);
+  if (!url) { toast("Inserisci l'indirizzo https del Worker Cloudflare."); return; }
+  const perm = await requestReminderPermission();
+  if (perm !== "granted") { toast(perm === "denied" ? "Notifiche bloccate dal browser." : "Permesso notifiche non concesso."); renderPushCloudUI(); return; }
+  const c = getPushConfig();
+  c.workerUrl = url; c.lastError = ""; savePushConfig(); renderPushCloudUI();
+  try {
+    const cfgRes = await fetch(url + "/config", { cache: "no-store" });
+    if (!cfgRes.ok) throw new Error("config");
+    const cfg = await cfgRes.json();
+    const pubKey = String((cfg && cfg.publicKey) || "");
+    if (!pubKey) throw new Error("publicKey");
+    const reg = await navigator.serviceWorker.ready;
+    let sub = await reg.pushManager.getSubscription();
+    const keyBytes = pushB64UrlBytes(pubKey);
+    if (sub) {
+      const curKey = sub.options && sub.options.applicationServerKey ? new Uint8Array(sub.options.applicationServerKey) : null;
+      if (!curKey || !pushBytesEqual(curKey, keyBytes)) { await sub.unsubscribe(); sub = null; }
+    }
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes });
+    c.publicKey = pubKey; c.enabled = true; c.lastError = ""; savePushConfig();
+    pushLastSig = "";
+    const ok = await syncPushCloudNow(true);
+    if (!ok) throw new Error("sync");
+    renderReminderUI();
+    toast("Notifiche ad app chiusa attivate.");
+  } catch (e) {
+    c.enabled = false; c.lastError = "Attivazione non riuscita. Controlla l'indirizzo del Worker."; savePushConfig(); renderPushCloudUI();
+    toast("Attivazione non riuscita: controlla che il Worker sia pubblicato.");
+  }
+}
+async function deactivatePushCloud() {
+  const c = getPushConfig();
+  const sub = await getPushSubscriptionSafe();
+  if (sub) {
+    if (c.workerUrl) {
+      try { await fetch(c.workerUrl + "/unsubscribe", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) }); } catch (e) {}
+    }
+    try { await sub.unsubscribe(); } catch (e) {}
+  }
+  c.enabled = false; c.lastSync = 0; c.lastError = ""; savePushConfig(); pushLastSig = ""; renderReminderUI();
+  toast("Notifiche ad app chiusa disattivate.");
+}
+async function sendPushCloudTest() {
+  const c = getPushConfig();
+  if (!c.enabled || !c.workerUrl) { toast("Prima attiva le notifiche ad app chiusa."); return; }
+  const sub = await getPushSubscriptionSafe();
+  if (!sub) { toast("Sottoscrizione push non trovata: tocca Attiva."); return; }
+  try {
+    const res = await fetch(c.workerUrl + "/test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: sub.endpoint }) });
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    toast("Prova inviata dal Worker: dovrebbe arrivare anche con l'app chiusa.", 4000);
+  } catch (e) { toast("Prova non riuscita: controlla il Worker."); }
+}
+function renderPushCloudUI() {
+  const block = $("#pushCloudBlock");
+  if (!block) return;
+  const c = getPushConfig();
+  const input = $("#pushWorkerUrl");
+  if (input && document.activeElement !== input) input.value = c.workerUrl;
+  const status = $("#pushCloudStatus");
+  const activateBtn = $("#btnPushActivate"), testBtn = $("#btnPushTestServer"), deactivateBtn = $("#btnPushDeactivate");
+  if (activateBtn) activateBtn.textContent = c.enabled ? "Riattiva" : "Attiva";
+  if (testBtn) testBtn.classList.toggle("hidden", !c.enabled);
+  if (deactivateBtn) deactivateBtn.classList.toggle("hidden", !c.enabled);
+  if (status) {
+    if (!pushCloudSupported()) status.textContent = "Questo browser non supporta le notifiche push. Su iPhone serve l'app aggiunta alla schermata Home (iOS 16.4+).";
+    else if (!c.workerUrl) status.textContent = "Non configurato. Incolla l'indirizzo del Worker e tocca Attiva.";
+    else if (!c.enabled) status.textContent = c.lastError ? c.lastError : "Configurato ma spento. Tocca Attiva per ricevere i promemoria ad app chiusa.";
+    else if (!reminderActive()) status.textContent = "Worker pronto, ma i promemoria o il permesso notifiche sono spenti qui sopra.";
+    else if (c.lastError) status.textContent = c.lastError;
+    else status.textContent = "Attivo: i promemoria vengono inviati dal Worker Cloudflare anche con l'app chiusa." + (c.lastSync ? " Ultimo aggiornamento: " + fmtDateTime(c.lastSync) + "." : "");
+  }
+}
+
 /* ---- Settings UI ---- */
 const REM_LOG_KIND_LABEL = { planned: "Programmato", sent: "Inviato", missed: "Perso", snooze: "Rinviato", skipped: "Saltato", test: "Prova", action: "Azione" };
 function reminderRuleSummary(rule) {
@@ -6846,6 +7075,7 @@ function renderReminderUI() {
   const qm = $("#remQuietMode"); if (qm && qm.value !== settings.quiet.mode) qm.value = settings.quiet.mode;
   renderReminderCustomList();
   renderReminderLog();
+  renderPushCloudUI();
 }
 function renderReminderCustomList() {
   const wrap = $("#remCustomList");
@@ -7105,6 +7335,9 @@ function wireReminders() {
   bind("remRecoveryToggle", "click", () => { const s = getReminderSettings(); s.recovery.enabled = !s.recovery.enabled; afterReminderSettingsChange(); });
   bind("remRecoveryTime", "change", (e) => { const s = getReminderSettings(); s.recovery.time = sanitizeRemTime(e.target.value, s.recovery.time); afterReminderSettingsChange(); });
   bind("btnAddCustomReminder", "click", () => openReminderRuleForm(null));
+  bind("btnPushActivate", "click", activatePushCloud);
+  bind("btnPushDeactivate", "click", deactivatePushCloud);
+  bind("btnPushTestServer", "click", sendPushCloudTest);
   bind("btnRemTest", "click", sendReminderTest);
   bind("btnRemExportIcs", "click", exportRemindersIcs);
   bind("btnRemClearLog", "click", () => { ensureRemState(); remState.log = []; saveRemState(); renderReminderLog(); toast("Registro svuotato."); });
@@ -8228,6 +8461,8 @@ function applyImport(data, restoreMode) {
     }
   }
 
+  backfillPlanPatterns(state.plans);
+  backfillSessionPatterns(state.sessions, state.plans);
   state.plans.forEach(p => ensureGroupInOrder(p.group));
   savePlans(); saveGoals(); saveCalendar(); saveJournal(); saveTechNotes(); saveExerciseHistory(); saveSessions(); saveMaxLifts(); saveMaxLiftOrder(); savePlanGroupOrder(); saveWeeklySchedule();
   applyWeeklySchedule();
